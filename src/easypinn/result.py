@@ -204,3 +204,61 @@ class ShapeResult(Result):
         shape = self.problem.geometry
         table = np.column_stack([shape.points, self._evaluate(*shape.points.T)])
         np.savetxt(file, table, delimiter=",", header=",".join([*shape.axes, "u"]), comments="", fmt="%.8g")
+
+
+class FlowResult(Result):
+    """Velocity and pressure of a fluid, and its temperature if it was asked for.
+
+    `errors` holds the error of each; `error` is the largest of them.
+    """
+
+    _names = ("velocity_x", "velocity_y", "speed", "pressure", "temperature")
+
+    def __init__(self, problem, flow, heat, errors):
+        super().__init__(problem, flow, max(errors.values()))
+        self.errors = errors
+        self._heat = heat
+
+    def message(self):
+        parts = ", ".join(f"{text('speed' if name == 'velocity' else name)} {percent(error)}" for name, error in self.errors.items())
+        return f"{super().message()}\n{text('error_parts', parts=parts)}"
+
+    def _fields(self, *place):
+        place = np.broadcast_arrays(*(np.asarray(part, float) for part in place))
+        u, v, p = (
+            part.numpy().reshape(place[0].shape)
+            for part in self._function(*(torch.tensor(part.ravel(), dtype=DTYPE) for part in place))
+        )
+        found = {"velocity_x": u, "velocity_y": v, "speed": np.hypot(u, v), "pressure": p}
+        if self._heat:
+            found["temperature"] = self._heat._evaluate(*place)
+        return found
+
+    def at(self, x, y):
+        """Everything known at one point: {"velocity_x": ..., "pressure": ..., ...}."""
+        shape = self.problem.geometry
+        place = number("x", x), number("y", y)
+        if not shape.contains(*place):
+            fail("outside_shape", place=shape.place(place))
+        return {name: float(value) for name, value in self._fields(*place).items()}
+
+    def plot(self, save=None, what=None):
+        """Draw color maps of the speed and the temperature. save="file.png" writes them to a file.
+
+        what: one of "speed", "pressure", "temperature", "velocity_x", "velocity_y".
+        """
+        from .drawing import draw_fields
+
+        known = [name for name in self._names if name != "temperature" or self._heat]
+        if what is not None and what not in known:
+            fail("what_to_draw", value=repr(what), known=", ".join(known))
+        chosen = [what] if what else ["speed", "temperature" if self._heat else "pressure"]
+        figure, axes = draw_fields(self, chosen)
+        return self._finish(figure, axes, save)
+
+    def save_csv(self, file):
+        """Write the coordinates and all answers for every point of the original cloud."""
+        shape = self.problem.geometry
+        found = self._fields(*shape.points.T)
+        table = np.column_stack([shape.points, *found.values()])
+        np.savetxt(file, table, delimiter=",", header=",".join([*shape.axes, *found]), comments="", fmt="%.8g")

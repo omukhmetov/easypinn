@@ -41,14 +41,7 @@ class Problem:
         activation ("tanh", "sin" or "swish"). For shapes from CSV also
         outline_weight: how much more the conditions count than the equation.
         """
-        extra = {}
-        for name, usual in self._extra_settings.items():
-            extra[name] = number(name, network_settings.pop(name, usual), positive=True)
-        known = [item.name for item in fields(Settings)] + list(extra)
-        for name in network_settings:
-            if name not in known:
-                fail("unknown_setting", name=name, known=", ".join(known))
-        settings = settings_for(quality, network_settings)
+        settings, extra = self._read_settings(quality, network_settings)
         if not quiet:
             print(text("solving", name=type(self).__name__, **asdict(settings)), flush=True)
         network = train(partial(self._make_residual, **extra), settings, seed, self._waviness)
@@ -65,6 +58,17 @@ class Problem:
             if self._reference_doubt > 0.01:
                 print(text("rough_reference", error=percent(self._reference_doubt)))
         return result
+
+    def _read_settings(self, quality, network_settings):
+        extra = {}
+        for name, usual in self._extra_settings.items():
+            extra[name] = number(name, network_settings.pop(name, usual), positive=True)
+        known = [item.name for item in fields(Settings)] + list(extra)
+        for name in network_settings:
+            if name not in known:
+                fail("unknown_setting", name=name, known=", ".join(known))
+        settings = settings_for(quality, network_settings)
+        return settings, extra
 
     def _answer(self, network, first, second):
         p, q = self._to_unit(first, second)

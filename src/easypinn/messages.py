@@ -215,6 +215,79 @@ _TEXTS = {
         "en": "Note: the reference solution itself may be off by about {error}. More points in the file make the check more exact.",
         "ru": "Замечание: само контрольное решение может ошибаться примерно на {error}. Чем больше точек в файле, тем точнее проверка.",
     },
+    "bad_flow_type": {
+        "en": '{name}, line {line}: unknown type "{cell}". Use speed, velocity_x, velocity_y, wall, outlet, '
+        "temperature, flux or insulated.",
+        "ru": '{name}, строка {line}: незнакомый тип "{cell}". Можно speed, velocity_x, velocity_y, wall, outlet, '
+        "temperature, flux или insulated.",
+    },
+    "flat_flow_only": {
+        "en": "The flow itself can only be computed on flat shapes so far: remove the column z.",
+        "ru": "Само течение пока считается только на плоских формах: уберите столбец z.",
+    },
+    "no_viscosity": {
+        "en": "Give the viscosity of the fluid, for example viscosity=0.001 for water in Pa*s.",
+        "ru": "Укажите вязкость жидкости, например viscosity=0.001 для воды в Па·с.",
+    },
+    "no_conductivity": {
+        "en": "Temperatures are given, so conductivity is needed too, for example conductivity=0.6 for water. "
+        "Set density and heat_capacity as well.",
+        "ru": "Заданы температуры, поэтому нужна и теплопроводность, например conductivity=0.6 для воды. "
+        "Проверьте также density и heat_capacity.",
+    },
+    "nothing_moves": {
+        "en": "Nothing moves the fluid: give at least one group a speed, velocity_x or velocity_y.",
+        "ru": "Жидкость ничто не движет: задайте хотя бы одной группе speed, velocity_x или velocity_y.",
+    },
+    "no_outlet": {
+        "en": "More fluid enters than leaves. Give one group the type outlet.",
+        "ru": "Жидкости втекает не столько, сколько вытекает. Задайте одной из групп тип outlet.",
+    },
+    "flow_condition": {
+        "en": 'Conditions of group "{group}" must look like {{"speed": 0.01, "temperature": 20}}. You can use: {known}.',
+        "ru": 'Условия группы "{group}" пишутся так: {{"speed": 0.01, "temperature": 20}}. Можно: {known}.',
+    },
+    "one_motion": {
+        "en": 'Group "{group}": choose one of {given}.',
+        "ru": 'Группа "{group}": оставьте что-то одно из {given}.',
+    },
+    "one_heat": {
+        "en": 'Group "{group}" needs one condition for heat: temperature, flux or insulated.',
+        "ru": 'Группе "{group}" нужно одно условие для тепла: temperature, flux или insulated.',
+    },
+    "heat_settings": {
+        "en": 'heat must look like {{"neurons": 40, "lbfgs_steps": 3000}}.',
+        "ru": 'heat пишется так: {{"neurons": 40, "lbfgs_steps": 3000}}.',
+    },
+    "not_steady": {
+        "en": "The reference solver found no steady flow (Reynolds number {value}). Such a fast flow usually keeps "
+        "changing with time. Try a lower speed, a higher viscosity or more points.",
+        "ru": "Контрольный расчёт не нашёл установившегося течения (число Рейнольдса {value}). Такой быстрый поток "
+        "обычно всё время меняется. Уменьшите скорость, увеличьте вязкость или добавьте точек.",
+    },
+    "what_to_draw": {
+        "en": "Cannot draw {value}. You can draw: {known}.",
+        "ru": "Не могу нарисовать {value}. Можно: {known}.",
+    },
+    "now_heat": {
+        "en": "The flow is ready. Training the second network, for the temperature...",
+        "ru": "Течение готово. Обучаю вторую сеть, для температуры...",
+    },
+    "error_parts": {"en": "Differences: {parts}.", "ru": "Отличия: {parts}."},
+    "reynolds": {
+        "en": "  Reynolds number: {value}",
+        "ru": "  Число Рейнольдса: {value}",
+    },
+    "hint_slower": {"en": "a slower flow or more points", "ru": "более медленный поток или больше точек"},
+    "show_speed": {"en": "fluid enters at speed {value}", "ru": "жидкость втекает со скоростью {value}"},
+    "show_velocity_x": {"en": "velocity x {value}", "ru": "скорость по x {value}"},
+    "show_velocity_y": {"en": "velocity y {value}", "ru": "скорость по y {value}"},
+    "show_wall": {"en": "wall at rest", "ru": "неподвижная стенка"},
+    "show_outlet": {"en": "fluid leaves", "ru": "жидкость вытекает"},
+    "velocity_x": {"en": "velocity x", "ru": "скорость по x"},
+    "velocity_y": {"en": "velocity y", "ru": "скорость по y"},
+    "speed": {"en": "speed", "ru": "скорость"},
+    "pressure": {"en": "pressure", "ru": "давление"},
     "language": {
         "en": 'Language must be "en" or "ru", you passed {value}.',
         "ru": 'Язык: можно "en" или "ru", вы передали {value}.',

@@ -109,7 +109,8 @@ def test_network_can_be_set_by_hand(capsys):
 @pytest.mark.parametrize("name", ACTIVATIONS)
 def test_activation_derivatives(name):
     h = torch.linspace(-3, 3, 41, dtype=torch.float64, requires_grad=True)
-    value, slope, bend = ACTIVATIONS[name](h)
+    value, slope, bend, turn = ACTIVATIONS[name](h)
     first = torch.autograd.grad(value.sum(), h, create_graph=True)[0]
-    second = torch.autograd.grad(first.sum(), h)[0]
-    assert torch.allclose(first, slope) and torch.allclose(second, bend)
+    second = torch.autograd.grad(first.sum(), h, create_graph=True)[0]
+    third = torch.autograd.grad(second.sum(), h)[0]
+    assert torch.allclose(first, slope) and torch.allclose(second, bend) and torch.allclose(third, turn)

@@ -1,4 +1,4 @@
-"""Pairs of CSV files to start from: a block or plate with a hole, and a channel."""
+"""Pairs of CSV files to start from: a block or plate with a hole, and channels."""
 
 import csv
 from pathlib import Path
@@ -61,6 +61,35 @@ def make_channel_template(folder="."):
     _write(points, ["x", "y", "group"], [(f"{x:.5g}", f"{y:.5g}", name) for x, y, name in rows])
     _write(conditions, ["group", "type", "value"],
            [("inlet", "inlet", 20), ("walls", "temperature", 100), ("outlet", "outlet", "")])
+    print(text("template", points=points, conditions=conditions))
+
+
+def make_flow_template(folder="."):
+    """Write points.csv and conditions.csv for FlowShape: a hot pipe across a flat channel 4 x 1.
+
+    Cold fluid enters on the left, flows around the pipe and leaves on the right.
+    """
+    points, conditions = _new_files(folder)
+    length, center, radius, step = 4.0, np.array([1.0, 0.5]), 0.18, 1 / 14
+    across, along = np.linspace(0, 1, 15), np.linspace(0, length, 57)[1:-1]
+    rows = [(x, y, name) for x, name in ((0.0, "inlet"), (length, "outlet")) for y in across]
+    rows += [(x, y, "walls") for y in (0.0, 1.0) for x in along]
+    # Finer near the pipe, where the flow and the temperature change fastest.
+    for ring, count in ((1.0, 32), (1.25, 32), (1.6, 32)):
+        angles = 2 * np.pi * (np.arange(count) + (ring == 1.25) / 2) / count
+        name = "pipe" if ring == 1 else ""
+        rows += [(*(center + ring * radius * np.array([np.cos(a), np.sin(a)])), name) for a in angles]
+    places = qmc.Sobol(2, scramble=True, seed=0).random(2048) * [length, 1]
+    clear = cKDTree(np.array([row[:-1] for row in rows])).query(places)[0] > 0.6 * step
+    clear &= np.hypot(*(places - center).T) > 1.6 * radius
+    rows += [(*place, "") for place in places[clear][:900]]
+    _write(points, ["x", "y", "group"], [(f"{x:.5g}", f"{y:.5g}", name) for x, y, name in rows])
+    _write(conditions, ["group", "type", "value"], [
+        ("inlet", "speed", "6*y*(1-y)"), ("inlet", "temperature", 20),
+        ("walls", "wall", ""), ("walls", "insulated", ""),
+        ("pipe", "wall", ""), ("pipe", "temperature", 80),
+        ("outlet", "outlet", ""),
+    ])
     print(text("template", points=points, conditions=conditions))
 
 

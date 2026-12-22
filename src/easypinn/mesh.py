@@ -47,6 +47,18 @@ def outward_normals(nodes, faces, behind):
     return np.where(inward[:, None], -normal, normal)
 
 
+def middles(cells, first):
+    """Number the middles of all sides, starting from first.
+
+    Returns the pairs of nodes the middles lie between, and the middles of each
+    cell in the order of combinations(corners, 2).
+    """
+    pairs = list(combinations(range(cells.shape[1]), 2))
+    sides = np.sort(cells[:, pairs].reshape(-1, 2), axis=1)
+    unique, place = np.unique(sides, axis=0, return_inverse=True)
+    return unique, place.reshape(-1, len(pairs)) + first
+
+
 def refine(nodes, cells):
     """Cut every triangle into 4 or tetrahedron into 8.
 
@@ -55,9 +67,7 @@ def refine(nodes, cells):
     """
     size = cells.shape[1]
     pairs = list(combinations(range(size), 2))
-    sides = np.sort(cells[:, pairs].reshape(-1, 2), axis=1)
-    unique, place = np.unique(sides, axis=0, return_inverse=True)
-    middle = place.reshape(-1, len(pairs)) + len(nodes)
+    unique, middle = middles(cells, len(nodes))
     m = {pair: middle[:, k] for k, pair in enumerate(pairs)}
     corner = [cells[:, k] for k in range(size)]
     if size == 3:
@@ -110,7 +120,7 @@ def finite_elements(nodes, cells, source, fixed, fluxes, drift=None):
     """Solve -laplacian(u) + drift . grad(u) = source with linear finite elements.
 
     source: function of places. fixed: {node: value}. fluxes: [(faces, values)].
-    drift: function of places giving a vector at each, for heat carried by a flow.
+    drift: for heat carried by a flow, a vector for each node or a function of places.
     """
     corners = nodes[cells]
     size = measures(nodes, cells)
@@ -125,7 +135,7 @@ def finite_elements(nodes, cells, source, fixed, fluxes, drift=None):
     push = (heat * size / count)[:, None] * np.ones(count)
     if drift is not None:
         # Streamline upwinding (SUPG) keeps a fast flow free of false ripples.
-        speed = drift(corners.mean(1))
+        speed = drift(corners.mean(1)) if callable(drift) else drift[cells].mean(1)
         along = np.einsum("tk,tki->ti", speed, slopes)
         reach = 2 / np.maximum(np.abs(along).sum(1), 1e-300)  # crossing time of the cell
         half = np.minimum((speed**2).sum(1) * reach / 4, 1e6)

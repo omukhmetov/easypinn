@@ -14,7 +14,7 @@ from .problem import Problem
 from .result import ShapeResult
 from .tables import Table
 
-_COLUMNS = {
+COLUMNS = {
     "group": "group", "type": "type", "value": "value",
     "группа": "group", "тип": "type", "значение": "value",
 }
@@ -40,7 +40,7 @@ class Flux:
 
 def read_conditions(file):
     """Read a CSV file with columns group, type, value: one line per group."""
-    table = Table(file, _COLUMNS, ("group", "type", "value"))
+    table = Table(file, COLUMNS, ("group", "type", "value"))
     conditions = {}
     for line, record in table.rows:
         group, kind, cell = (record.get(name, "") for name in ("group", "type", "value"))
@@ -81,6 +81,7 @@ class PoissonShape(Problem):
 
     _hints = ("hint_smoother",)
     _result_type = ShapeResult
+    _refinements = 2  # how often the cells of the classical solver are cut
     # How much more a miss on the outline counts than a miss inside. Training
     # starts with a third of it: a large weight at once can leave it stuck.
     _extra_settings = {"outline_weight": 30.0}
@@ -270,20 +271,6 @@ class PoissonShape(Problem):
         smooth = self._middle + self._scale * network(*self._to_unit(*place))
         return smooth + self._sharp(*place)[0] if self._jumps else smooth
 
-    def _inner_places(self, *unit):
-        """Spread points of the unit square or cube evenly over the shape."""
-        shape = self.geometry
-        total = np.cumsum(mesh.measures(shape.nodes, shape.cells))
-        target = unit[0].numpy() * total[-1]
-        chosen = np.minimum(np.searchsorted(total, target), len(total) - 1)
-        before = np.where(chosen > 0, total[chosen - 1], 0.0)
-        first = np.clip((target - before) / (total[chosen] - before), 0, 1)
-        # Gaps between sorted random numbers are even shares of the corners.
-        cuts = np.sort(np.stack([first, *(part.numpy() for part in unit[1:])], axis=1), axis=1)
-        shares = np.diff(cuts, axis=1, prepend=0.0, append=1.0)
-        places = np.einsum("pk,pkj->pj", shares, shape.nodes[shape.cells[chosen]])
-        return places
-
     def _held_places(self):
         """Places with fixed values: inside the faces of each group, and lone points."""
         size = self.geometry.dimensions
@@ -303,7 +290,7 @@ class PoissonShape(Problem):
     def _make_residual(self, *unit, outline_weight):
         shape = self.geometry
         size, count = shape.size, shape.dimensions
-        places = _tensor(self._inner_places(*unit).T)
+        places = _tensor(shape.spread(*unit).T)
         inside = self._to_unit(*places)
         load = self._source(*places) * size**2 / (self.conductivity * self._scale)
         drift = weight_inside = None
@@ -363,6 +350,12 @@ class PoissonShape(Problem):
 
         return residual
 
+    def _reference_drift(self, nodes):
+        """What carries the heat in the classical solver: a function of places or a row for each node."""
+        if not self._velocity:
+            return None
+        return lambda places: torch.stack(self._drift(*_tensor(places.T)), dim=1).numpy()
+
     def _reference(self):
         """Linear finite elements on the cells between the points, refined.
 
@@ -373,17 +366,12 @@ class PoissonShape(Problem):
         def source(places):
             return self._source(*_tensor(places.T)).numpy() / self.conductivity
 
-        drift = None
-        if self._velocity:
-
-            def drift(places):
-                return torch.stack(self._drift(*_tensor(places.T)), dim=1).numpy()
-
         nodes, cells = self.geometry.nodes, self.geometry.cells
         fixed, fluxes, held = dict(self._fixed), self._fluxes, self._group_faces
-        coarse, fine = None, mesh.finite_elements(nodes, cells, source, fixed, fluxes, drift)
+        coarse = None
+        fine = mesh.finite_elements(nodes, cells, source, fixed, fluxes, self._reference_drift(nodes))
         limit = 60000 if self.geometry.dimensions == 2 else 150000
-        for _ in range(2):
+        for _ in range(self._refinements):
             if coarse is not None and len(cells) * 2**self.geometry.dimensions > limit:
                 break
             count = len(nodes)
@@ -399,7 +387,8 @@ class PoissonShape(Problem):
             held = finer
             parts = 2 ** (self.geometry.dimensions - 1)
             fluxes = [(mesh.refine_faces(faces, numbers), np.repeat(q, parts)) for faces, q in fluxes]
-            coarse, fine = fine, mesh.finite_elements(nodes, cells, source, fixed, fluxes, drift)
+            coarse = fine
+            fine = mesh.finite_elements(nodes, cells, source, fixed, fluxes, self._reference_drift(nodes))
         change = fine[: len(coarse)] - coarse
         spread = np.std(fine) or np.abs(fine).max() or 1.0
         self._reference_doubt = float(np.sqrt(np.mean(change**2)) / spread / 3)

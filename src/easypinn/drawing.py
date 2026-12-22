@@ -47,21 +47,58 @@ def draw_groups(shape, labels, save):
     return _show(figure, save)
 
 
-def draw_flat(result):
-    import matplotlib.pyplot as plt
-    from matplotlib.collections import LineCollection
+def _fine_mesh(shape):
     from matplotlib.tri import Triangulation, UniformTriRefiner
 
-    shape = result.problem.geometry
-    mesh = UniformTriRefiner(Triangulation(*shape.nodes.T, shape.cells)).refine_triangulation(subdiv=1)
-    figure, axes = plt.subplots(figsize=(6.4, 4.8), layout="constrained")
-    image = axes.tripcolor(mesh, result._evaluate(mesh.x, mesh.y), cmap="viridis", shading="gouraud", rasterized=True)
+    return UniformTriRefiner(Triangulation(*shape.nodes.T, shape.cells)).refine_triangulation(subdiv=1)
+
+
+def _draw_map(figure, axes, shape, triangles, values, label):
+    from matplotlib.collections import LineCollection
+
+    image = axes.tripcolor(triangles, values, cmap="viridis", shading="gouraud", rasterized=True)
     axes.add_collection(LineCollection(shape.nodes[shape.faces], colors="#333333", linewidths=0.8))
-    figure.colorbar(image, ax=axes, label=text(result.problem._quantity))
+    figure.colorbar(image, ax=axes, label=label)
     axes.set_aspect("equal")
     axes.set_xlabel(text("position"))
     axes.set_ylabel(text("position_y"))
+
+
+def draw_flat(result):
+    import matplotlib.pyplot as plt
+
+    shape = result.problem.geometry
+    triangles = _fine_mesh(shape)
+    figure, axes = plt.subplots(figsize=(6.4, 4.8), layout="constrained")
+    values = result._evaluate(triangles.x, triangles.y)
+    _draw_map(figure, axes, shape, triangles, values, text(result.problem._quantity))
     return figure, axes
+
+
+def draw_fields(result, names):
+    """One map for each name, with arrows along the flow on the map of the speed."""
+    import matplotlib.pyplot as plt
+
+    shape = result.problem.geometry
+    triangles = _fine_mesh(shape)
+    found = result._fields(triangles.x, triangles.y)
+    width, height = np.ptp(shape.nodes, axis=0)
+    wide = width > 1.3 * height
+    rows, columns = (len(names), 1) if wide else (1, len(names))
+    tall = np.clip(6 * height / width, 1.6, 6) + 0.9 if wide else 4.8
+    size = (8, tall * rows) if wide else (5.6 * columns, tall)
+    figure, places = plt.subplots(rows, columns, figsize=size, layout="constrained", squeeze=False)
+    for axes, name in zip(places.flat, names):
+        _draw_map(figure, axes, shape, triangles, found[name], text(name))
+        if name == "speed":
+            step = max(width, height) / 22
+            low, high = shape.nodes.min(0), shape.nodes.max(0)
+            x, y = np.meshgrid(*(np.arange(a + step / 2, b, step) for a, b in zip(low, high)))
+            inside = shape.contains(x, y)
+            flow = result._fields(x[inside], y[inside])
+            axes.quiver(x[inside], y[inside], flow["velocity_x"], flow["velocity_y"], color="white",
+                        angles="xy", scale_units="xy", scale=found["speed"].max() / step / 1.1, width=0.003)
+    return figure, places.flat[0]
 
 
 def draw_solid(result, axis, value):

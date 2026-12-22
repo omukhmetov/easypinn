@@ -18,21 +18,24 @@ from .messages import fail
 def _tanh(h):
     value = torch.tanh(h)
     slope = 1 - value**2
-    return value, slope, -2 * value * slope
+    return value, slope, -2 * value * slope, slope * (6 * value**2 - 2)
 
 
 def _sin(h):
     value = torch.sin(h)
-    return value, torch.cos(h), -value
+    slope = torch.cos(h)
+    return value, slope, -value, -slope
 
 
 def _swish(h):
     gate = torch.sigmoid(h)
     change = gate * (1 - gate)
-    return h * gate, gate + h * change, change * (2 + h * (1 - 2 * gate))
+    tilt = 1 - 2 * gate
+    third = change * (3 * tilt + h * (tilt**2 - 2 * change))
+    return h * gate, gate + h * change, change * (2 + h * tilt), third
 
 
-# Each gives the value and its first and second derivatives.
+# Each gives the value and its first three derivatives.
 ACTIVATIONS = {"tanh": _tanh, "sin": _sin, "swish": _swish}
 
 
@@ -76,14 +79,18 @@ def settings_for(quality, manual):
 
 
 class Network(torch.nn.Module):
-    """A multilayer network. Inputs run from 0 to 1, there is one output."""
+    """A multilayer network. Inputs run from 0 to 1.
 
-    def __init__(self, settings, waviness=(1.0, 1.0)):
+    With one output the results are plain rows of numbers; with several, each
+    output has its own column.
+    """
+
+    def __init__(self, settings, waviness=(1.0, 1.0), outputs=1):
         super().__init__()
         self.activation = ACTIVATIONS[settings.activation]
         # Stretching a wavy input makes fast oscillations as easy as slow ones.
         self.register_buffer("stretch", torch.tensor(waviness, dtype=DTYPE))
-        sizes = [len(waviness)] + [settings.neurons] * settings.layers + [1]
+        sizes = [len(waviness)] + [settings.neurons] * settings.layers + [outputs]
         self.layers = torch.nn.ModuleList(
             torch.nn.Linear(a, b, dtype=DTYPE) for a, b in zip(sizes, sizes[1:])
         )
@@ -97,7 +104,11 @@ class Network(torch.nn.Module):
         h = (2 * torch.stack(inputs, dim=1) - 1) * self.stretch
         for layer in self.layers[:-1]:
             h = self.activation(layer(h))[0]
-        return self.layers[-1](h)[:, 0]
+        return self._shape(self.layers[-1](h))
+
+    @staticmethod
+    def _shape(out):
+        return out[..., 0] if out.shape[-1] == 1 else out
 
     def with_derivatives(self, *inputs):
         """Output, its first derivative along each input, then the second ones.
@@ -112,10 +123,29 @@ class Network(torch.nn.Module):
         for number, layer in enumerate(self.layers):
             h, firsts, seconds = layer(h), firsts @ layer.weight.T, seconds @ layer.weight.T
             if number < len(self.layers) - 1:
-                h, slope, bend = self.activation(h)
+                h, slope, bend, _ = self.activation(h)
                 seconds = bend * firsts**2 + slope * seconds
                 firsts = slope * firsts
-        return [h[:, 0], *firsts[..., 0], *seconds[..., 0]]
+        return [self._shape(h), *self._shape(firsts), *self._shape(seconds)]
+
+
+    def with_third_derivatives(self, x, y):
+        """Output and its derivatives by x, y, xx, xy, yy, xxx, xxy, xyy, yyy, for a flat shape."""
+        h = (2 * torch.stack([x, y], dim=1) - 1) * self.stretch
+        firsts = 2 * torch.diag(self.stretch)[:, None, :].expand(2, *h.shape)
+        d = torch.cat([firsts, torch.zeros(7, *h.shape, dtype=DTYPE)])
+        for number, layer in enumerate(self.layers):
+            h, d = layer(h), d @ layer.weight.T
+            if number < len(self.layers) - 1:
+                h, slope, bend, third = self.activation(h)
+                x, y, xx, xy, yy = d[:5]
+                products = torch.stack([
+                    0 * x, 0 * x, bend * x * x, bend * x * y, bend * y * y,
+                    third * x**3 + 3 * bend * xx * x, third * x * x * y + bend * (xx * y + 2 * xy * x),
+                    third * x * y * y + bend * (yy * x + 2 * xy * y), third * y**3 + 3 * bend * yy * y,
+                ])
+                d = slope * d + products
+        return h, d
 
 
 def derivatives(function, first, second):
@@ -137,7 +167,7 @@ def sample(count, dimensions, seed):
     return points.clamp(1e-6, 1 - 1e-6).unbind(1)
 
 
-def train(make_residual, settings, seed, waviness=(1.0, 1.0)):
+def train(make_residual, settings, seed, waviness=(1.0, 1.0), outputs=1):
     """Return a network trained by Adam first and L-BFGS after it.
 
     make_residual(*points) gives a function that says how far the equation
@@ -148,7 +178,7 @@ def train(make_residual, settings, seed, waviness=(1.0, 1.0)):
     # The user's own torch random state stays untouched.
     with torch.random.fork_rng(devices=[]):
         torch.manual_seed(seed)
-        network = Network(settings, waviness)
+        network = Network(settings, waviness, outputs)
     residual = make_residual(*sample(settings.points, len(waviness), seed))
     parameters = list(network.parameters())
 
