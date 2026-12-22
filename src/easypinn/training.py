@@ -4,6 +4,7 @@ This is a classical PINN: a multilayer network whose weights are all
 trained by gradient descent to make the equation hold at many random points.
 """
 
+import contextlib
 import math
 import numbers
 from dataclasses import dataclass, replace
@@ -167,6 +168,23 @@ def sample(count, dimensions, seed):
     return points.clamp(1e-6, 1 - 1e-6).unbind(1)
 
 
+_watcher = None
+
+
+@contextlib.contextmanager
+def watching(watcher):
+    """While this lasts, watcher(done, total) is called at every step of every training.
+
+    An exception raised by it stops the training.
+    """
+    global _watcher
+    before, _watcher = _watcher, watcher
+    try:
+        yield
+    finally:
+        _watcher = before
+
+
 def train(make_residual, settings, seed, waviness=(1.0, 1.0), outputs=1):
     """Return a network trained by Adam first and L-BFGS after it.
 
@@ -181,8 +199,13 @@ def train(make_residual, settings, seed, waviness=(1.0, 1.0), outputs=1):
         network = Network(settings, waviness, outputs)
     residual = make_residual(*sample(settings.points, len(waviness), seed))
     parameters = list(network.parameters())
+    done, total = 0, settings.adam_steps + settings.lbfgs_steps
 
     def closure(stage):
+        nonlocal done
+        if _watcher:
+            _watcher(min(done, total), total)
+        done += 1
         for parameter in parameters:
             parameter.grad = None
         loss = residual(network, stage).square().mean()

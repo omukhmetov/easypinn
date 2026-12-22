@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "easypinn"
-version = "0.5.0.dev0"
+version = "0.6.0.dev0"
 description = "Heat transfer simulations with neural networks (PINNs) in a few lines of Python"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -12,6 +12,12 @@ dependencies = ["torch>=2.0", "numpy", "scipy", "matplotlib"]
 
 [project.optional-dependencies]
 dev = ["pytest"]
+
+[project.scripts]
+easypinn = "easypinn.app:main"
+
+[tool.setuptools.package-data]
+easypinn = ["page.html"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

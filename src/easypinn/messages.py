@@ -288,6 +288,24 @@ _TEXTS = {
     "velocity_y": {"en": "velocity y", "ru": "скорость по y"},
     "speed": {"en": "speed", "ru": "скорость"},
     "pressure": {"en": "pressure", "ru": "давление"},
+    "page_ready": {
+        "en": "easypinn is open in your browser: {address}\nKeep this window open while you work. To stop, press Ctrl+C or close it.",
+        "ru": "easypinn открыт в браузере: {address}\nНе закрывайте это окно, пока работаете. Чтобы остановить, нажмите Ctrl+C или закройте его.",
+    },
+    "page_busy": {
+        "en": "Another calculation is still running. Wait for it or stop it.",
+        "ru": "Ещё идёт другой расчёт. Дождитесь его или остановите.",
+    },
+    "page_lost": {
+        "en": "The program was restarted and no longer has this shape. Load the points file again.",
+        "ru": "Программа была перезапущена, и формы в ней больше нет. Загрузите файл с точками ещё раз.",
+    },
+    "page_large": {"en": "The file is larger than {limit} MB.", "ru": "Файл больше {limit} МБ."},
+    "page_failed": {
+        "en": "The calculation stopped because of an error in the program: {reason}",
+        "ru": "Расчёт остановился из-за ошибки в программе: {reason}",
+    },
+    "page_number": {"en": '{name}: "{value}" is not a number.', "ru": '{name}: "{value}" не число.'},
     "language": {
         "en": 'Language must be "en" or "ru", you passed {value}.',
         "ru": 'Язык: можно "en" или "ru", вы передали {value}.',

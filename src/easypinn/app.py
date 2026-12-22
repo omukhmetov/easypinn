@@ -1,0 +1,444 @@
+"""The page without code: python -m easypinn opens it in the browser.
+
+A small web server that only this computer can reach. The page (page.html) sends
+the files and numbers here; everything is computed by the same classes that
+people who write code use.
+"""
+
+import argparse
+import csv
+import io
+import json
+import math
+import secrets
+import tempfile
+import threading
+import time
+import webbrowser
+from dataclasses import asdict
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from .flow import FlowShape, read_flow_conditions
+from .geometry import Geometry
+from .messages import EasyPinnError, fail, set_language, text
+from .shape import Flux, PoissonShape, read_conditions
+from .template import make_channel_template, make_flow_template, make_template
+from .training import QUALITY, watching
+
+_LIMIT = 50  # megabytes in one request
+_WHOLE = ("layers", "neurons", "points", "adam_steps", "lbfgs_steps")
+
+# Ready examples: how to write the files, and what goes into the fields.
+EXAMPLES = {
+    "solid": (lambda folder, quiet: make_template(folder, dimensions=3, quiet=quiet), {"conductivity": "50", "source": "0"}),
+    "carried": (make_channel_template, {
+        "conductivity": "1", "density": "1000", "heat_capacity": "1", "source": "0",
+        "velocity_x": "0.015*(1-4*y^2)", "velocity_y": "0",
+    }),
+    "flow": (make_flow_template, {
+        "viscosity": "0.1", "density": "1", "conductivity": "0.1", "heat_capacity": "1",
+    }),
+}
+
+
+class _Stopped(Exception):
+    """The user pressed Stop."""
+
+
+class _Job:
+    """One calculation, running in its own thread."""
+
+    def __init__(self, problem, options, networks):
+        self.id = secrets.token_hex(8)
+        self.state, self.message = "running", ""
+        self.network, self.networks, self.share = 1, networks, 0.0
+        self.result, self.seconds = None, 0.0
+        self.stop = threading.Event()
+        self._problem, self._options, self._begun = problem, options, time.monotonic()
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _watch(self, done, total):
+        if self.stop.is_set():
+            raise _Stopped
+        share = done / total
+        if share < self.share - 0.5:  # counting started again: the next network
+            self.network += 1
+        self.share = share
+
+    def _run(self):
+        try:
+            with watching(self._watch):
+                self.result = self._problem.solve(quiet=True, **self._options)
+            self.seconds = time.monotonic() - self._begun
+            self.state = "stopped" if self.stop.is_set() else "done"
+        except _Stopped:
+            self.state = "stopped"
+        except EasyPinnError as error:
+            self.state, self.message = "failed", str(error)
+        except Exception as error:  # the page must learn about it, whatever it is
+            self.state, self.message = "failed", text("page_failed", reason=f"{type(error).__name__}: {error}")
+
+    def report(self):
+        out = {"state": self.state, "message": self.message, "network": self.network,
+               "networks": self.networks, "share": self.share}
+        if self.state == "done":
+            result = self.result
+            out |= {"status": result.status, "error": _plain(result.error), "seconds": self.seconds,
+                    "doubt": _plain(self._problem._reference_doubt),
+                    "errors": {name: _plain(error) for name, error in getattr(result, "errors", {}).items()}}
+        return out
+
+
+def _plain(value):
+    return value if math.isfinite(value) else None
+
+
+class Workshop:
+    """What the server remembers: the shapes that were loaded and the last calculation."""
+
+    def __init__(self, folder):
+        self._folder = Path(folder)
+        self._shapes = {}
+        self._job = None
+        self._lock = threading.Lock()
+        self._drawing = threading.Lock()  # matplotlib draws one picture at a time
+
+    def _keep(self, name, content):
+        folder = self._folder / secrets.token_hex(8)
+        folder.mkdir()
+        file = folder / (Path(name.replace("\\", "/")).name or "points.csv")
+        file.write_bytes(content.encode("utf-8") if isinstance(content, str) else content)
+        return file
+
+    def load_points(self, name, content):
+        return self._describe(Geometry(self._keep(name, content)))
+
+    def _describe(self, shape):
+        key = secrets.token_hex(8)
+        self._shapes[key] = shape
+        while len(self._shapes) > 5:
+            del self._shapes[next(iter(self._shapes))]
+        low, high = shape.nodes.min(0), shape.nodes.max(0)
+        centers = shape.nodes[shape.cells].mean(1)
+        middle = centers[((centers - (low + high) / 2) ** 2).sum(1).argmin()]  # certainly not in a hole
+        return {
+            "shape": key, "name": shape.name, "axes": shape.axes, "points": len(shape.points),
+            "low": low.tolist(), "high": high.tolist(), "middle": middle.tolist(),
+            "groups": [
+                {"name": group, "count": len(members),
+                 "in_file": all(shape.file_values[group][member] is not None for member in members)}
+                for group, members in shape.groups.items()
+            ],
+        }
+
+    def _shape(self, key):
+        if key not in self._shapes:
+            fail("page_lost")
+        return self._shapes[key]
+
+    def load_conditions(self, key, task, name, content):
+        """The conditions file as {group: {type: value}}, to fill in the table on the page."""
+        shape, file = self._shape(key), self._keep(name, content)
+        found = {}
+        if task == "flow":
+            found = read_flow_conditions(file)
+        else:
+            for group, condition in read_conditions(file).items():
+                if not isinstance(condition, Flux):
+                    found[group] = {"temperature": condition}
+                else:
+                    found[group] = {"insulated": True} if condition.value == 0 else {"flux": condition.value}
+        for group in found:
+            if group not in shape.groups:
+                fail("unknown_group", group=group, groups=", ".join(shape.groups))
+        return {"conditions": {
+            group: {kind: "" if value is True else _short(value) for kind, value in given.items()}
+            for group, given in found.items()
+        }}
+
+    def load_example(self, task):
+        write, fields = EXAMPLES[task]
+        folder = self._folder / secrets.token_hex(8)
+        write(folder, quiet=True)
+        out = self._describe(Geometry(folder / "points.csv"))
+        out |= self.load_conditions(out["shape"], task, "conditions.csv", (folder / "conditions.csv").read_bytes())
+        return out | {"fields": fields}
+
+    def example_file(self, task, name):
+        folder = self._folder / secrets.token_hex(8)
+        EXAMPLES[task][0](folder, quiet=True)
+        return (folder / ("points.csv" if name == "points.csv" else "conditions.csv")).read_bytes()
+
+    def _problem(self, order):
+        shape, task, given = self._shape(order["shape"]), order["task"], order["fields"]
+        rows = [(row["group"], row["type"], str(row["value"]).replace(",", ".")) for row in order["conditions"]]
+        content = io.StringIO()
+        writer = csv.writer(content)
+        writer.writerow(("group", "type", "value"))
+        writer.writerows(rows)
+        conditions = self._keep("conditions.csv", content.getvalue())
+
+        def amount(name):
+            return _number(name, given.get(name, ""))
+
+        if task == "flow":
+            options = {"viscosity": amount("viscosity"), "density": amount("density")}
+            if order.get("heat"):
+                options |= {"conductivity": amount("conductivity"), "heat_capacity": amount("heat_capacity")}
+            return FlowShape(shape, conditions, **options)
+        options = {"conductivity": amount("conductivity"), "source": _formula(given.get("source", ""))}
+        if task == "carried":
+            options |= {"density": amount("density"), "heat_capacity": amount("heat_capacity"),
+                        "velocity": tuple(_formula(given.get(f"velocity_{axis}", "")) for axis in shape.axes)}
+        return PoissonShape(shape, conditions, **options)
+
+    def start(self, order):
+        problem = self._problem(order)
+        options = {"quality": order["quality"], "seed": int(_number("seed", order.get("seed") or "0"))}
+        options |= _settings(order.get("settings", {}))
+        networks = 1
+        if order["task"] == "flow" and order.get("heat"):
+            options["heat"], networks = _settings(order.get("heat_settings", {})), 2
+        with self._lock:
+            if self._job and self._job.state == "running":
+                if not self._job.stop.is_set():
+                    fail("page_busy")
+                deadline = time.monotonic() + 20
+                while self._job.state == "running" and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                if self._job.state == "running":
+                    fail("page_busy")
+            self._job = _Job(problem, options, networks)
+        out = {"job": self._job.id}
+        if order["task"] == "flow":
+            out["reynolds"] = problem.reynolds
+        return out
+
+    def _find(self, key):
+        if not self._job or self._job.id != key:
+            fail("page_lost")
+        return self._job
+
+    def report(self, key):
+        return self._find(key).report()
+
+    def stop(self, key):
+        self._find(key).stop.set()
+        return {}
+
+    def value(self, key, place):
+        result = self._find(key).result
+        axes = result.problem.geometry.axes
+        found = result.at(*(_number(axis, place.get(axis, "")) for axis in axes))
+        return {"values": found if isinstance(found, dict) else {"temperature": found}}
+
+    def answer_file(self, key):
+        file = self._folder / f"answer-{secrets.token_hex(4)}.csv"
+        self._find(key).result.save_csv(file)
+        return file.read_bytes()
+
+    def draw_shape(self, key):
+        from .drawing import draw_groups
+
+        shape = self._shape(key)
+        return self._picture(lambda save: draw_groups(shape, {name: name for name in shape.groups}, save))
+
+    def draw_result(self, key, what=None, axis=None, value=None):
+        result = self._find(key).result
+        options = {}
+        if what:
+            options["what"] = what
+        if axis in ("x", "y", "z") and result.problem.geometry.dimensions == 3:
+            options[axis] = _number(axis, value)
+        return self._picture(lambda save: result.plot(save=save, **options))
+
+    def _picture(self, draw):
+        import matplotlib.pyplot as plt
+
+        out = io.BytesIO()
+        with self._drawing:
+            try:
+                draw(out)
+            finally:
+                plt.close("all")
+        return out.getvalue()
+
+
+def _short(value):
+    return f"{value:.12g}" if isinstance(value, float) else str(value)
+
+
+def _number(name, value):
+    try:
+        found = float(str(value).strip().replace(",", ".").replace(" ", ""))
+    except ValueError:
+        found = math.nan
+    if not math.isfinite(found):
+        fail("page_number", name=name, value=value)
+    return found
+
+
+def _formula(value):
+    value = str(value).strip().replace(",", ".") or "0"
+    try:
+        return float(value)
+    except ValueError:
+        return value
+
+
+def _settings(given):
+    """Network settings typed on the page; empty fields keep the usual values."""
+    out = {}
+    for name, value in given.items():
+        if not str(value).strip():
+            continue
+        if name == "activation":
+            out[name] = value
+            continue
+        found = _number(name, value)
+        out[name] = int(found) if name in _WHOLE and found == int(found) else found
+    return out
+
+
+def usual_settings():
+    """What the fields show while they are empty."""
+    weights = {
+        "solid": PoissonShape._extra_settings["outline_weight"],
+        "carried": PoissonShape._extra_settings["outline_weight"],
+        "flow": FlowShape._extra_settings["outline_weight"],
+    }
+    return {"quality": {name: asdict(settings) for name, settings in QUALITY.items()}, "outline_weight": weights}
+
+
+class _Handler(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass  # the terminal stays readable
+
+    def _send(self, body, kind="application/json", status=200, name=None):
+        if isinstance(body, dict):
+            body = json.dumps(body, ensure_ascii=False).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", kind + ("; charset=utf-8" if kind.startswith(("text", "application/json")) else ""))
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; frame-ancestors 'none'")
+        if name:
+            self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _guard(self, key=None):
+        """Other sites open in the same browser must not be able to use this server."""
+        host = self.headers.get("Host", "").rsplit(":", 1)[0]
+        return host in ("127.0.0.1", "localhost") and (key is None or secrets.compare_digest(key.encode(), self.server.key.encode()))
+
+    def _answer(self, act):
+        try:
+            act()
+        except EasyPinnError as error:
+            self._send({"problem": str(error)}, status=400)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception as error:
+            self._send({"problem": text("page_failed", reason=f"{type(error).__name__}: {error}")}, status=500)
+
+    def do_GET(self):
+        address = urlsplit(self.path)
+        given = {name: values[0] for name, values in parse_qs(address.query).items()}
+        workshop = self.server.workshop
+        if address.path == "/":
+            if not self._guard():
+                return self._send(b"", "text/plain", 403)
+            page = Path(__file__).with_name("page.html").read_text(encoding="utf-8")
+            start = json.dumps({"key": self.server.key, "usual": usual_settings()}).replace("<", "\\u003c")
+            return self._send(page.replace("/*START*/null", start).encode(), "text/html")
+        if not self._guard(given.get("key", "")):
+            return self._send(b"", "text/plain", 403)
+
+        def act():
+            if given.get("language") in ("en", "ru"):
+                set_language(given["language"])
+            if address.path == "/shape.png":
+                self._send(workshop.draw_shape(given.get("shape")), "image/png")
+            elif address.path == "/result.png":
+                picture = workshop.draw_result(given.get("job"), given.get("what"), given.get("axis"), given.get("value"))
+                self._send(picture, "image/png")
+            elif address.path == "/report":
+                self._send(workshop.report(given.get("job")))
+            elif address.path == "/answer.csv":
+                self._send(workshop.answer_file(given.get("job")), "text/csv", name="answer.csv")
+            elif address.path == "/example" and given.get("task") in EXAMPLES:
+                name = "points.csv" if given.get("file") == "points.csv" else "conditions.csv"
+                self._send(workshop.example_file(given["task"], name), "text/csv", name=name)
+            else:
+                self._send(b"", "text/plain", 404)
+
+        self._answer(act)
+
+    def do_POST(self):
+        if not self._guard(self.headers.get("X-Easypinn-Key", "")):
+            return self._send(b"", "text/plain", 403)
+        length = int(self.headers.get("Content-Length") or 0)
+
+        def act():
+            if length > _LIMIT * 2**20:
+                self.close_connection = True
+                fail("page_large", limit=_LIMIT)
+            address = urlsplit(self.path)
+            given = {name: values[0] for name, values in parse_qs(address.query).items()}
+            body = self.rfile.read(length)
+            if given.get("language") in ("en", "ru"):
+                set_language(given["language"])
+            workshop = self.server.workshop
+            if address.path == "/points":
+                self._send(workshop.load_points(given.get("name", "points.csv"), body))
+            elif address.path == "/conditions":
+                self._send(workshop.load_conditions(given.get("shape"), given.get("task"), given.get("name", "conditions.csv"), body))
+            elif address.path == "/example" and given.get("task") in EXAMPLES:
+                self._send(workshop.load_example(given["task"]))
+            elif address.path == "/solve":
+                self._send(workshop.start(json.loads(body)))
+            elif address.path == "/stop":
+                self._send(workshop.stop(given.get("job")))
+            elif address.path == "/value":
+                self._send(workshop.value(given.get("job"), json.loads(body)))
+            else:
+                self._send(b"", "text/plain", 404)
+
+        self._answer(act)
+
+
+def make_server(folder, port=0):
+    """The server, ready for serve_forever(). Port 0 means any free one."""
+    import matplotlib
+
+    matplotlib.use("Agg")  # pictures go to the page, not to windows
+    server = ThreadingHTTPServer(("127.0.0.1", port), _Handler)
+    server.daemon_threads = True
+    server.key = secrets.token_urlsafe(24)
+    server.workshop = Workshop(folder)
+    return server
+
+
+def main(arguments=None):
+    parser = argparse.ArgumentParser(prog="easypinn", description="Open the easypinn page in the browser.")
+    parser.add_argument("--port", type=int, default=0, help="port of the page; any free one by default")
+    parser.add_argument("--no-browser", action="store_true", help="only print the address")
+    parser.add_argument("--language", choices=("en", "ru"), default="ru", help="language of the messages here")
+    options = parser.parse_args(arguments)
+    set_language(options.language)
+    with tempfile.TemporaryDirectory(prefix="easypinn-") as folder:
+        server = make_server(folder, options.port)
+        address = f"http://127.0.0.1:{server.server_port}/"
+        print(text("page_ready", address=address), flush=True)
+        if not options.no_browser:
+            webbrowser.open(address)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            server.server_close()

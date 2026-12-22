@@ -18,7 +18,7 @@ _CONDITIONS = [
 ]
 
 
-def make_template(folder=".", dimensions=3):
+def make_template(folder=".", dimensions=3, quiet=False):
     """Write points.csv and conditions.csv: a block (3D) or a plate (2D) with a hole.
 
     They work as they are; replace the numbers with your own shape.
@@ -42,10 +42,11 @@ def make_template(folder=".", dimensions=3):
     if dimensions == 3:
         lines += [("bottom", "insulated", ""), ("top", "insulated", "")]
     _write(conditions, ["group", "type", "value"], lines)
-    print(text("template", points=points, conditions=conditions))
+    if not quiet:
+        print(text("template", points=points, conditions=conditions))
 
 
-def make_channel_template(folder="."):
+def make_channel_template(folder=".", quiet=False):
     """Write points.csv and conditions.csv: a flat channel 4 x 1 with hot walls.
 
     Fluid enters at 20 on the left, from y=-0.5 to y=0.5, and leaves on the right.
@@ -61,10 +62,11 @@ def make_channel_template(folder="."):
     _write(points, ["x", "y", "group"], [(f"{x:.5g}", f"{y:.5g}", name) for x, y, name in rows])
     _write(conditions, ["group", "type", "value"],
            [("inlet", "inlet", 20), ("walls", "temperature", 100), ("outlet", "outlet", "")])
-    print(text("template", points=points, conditions=conditions))
+    if not quiet:
+        print(text("template", points=points, conditions=conditions))
 
 
-def make_flow_template(folder="."):
+def make_flow_template(folder=".", quiet=False):
     """Write points.csv and conditions.csv for FlowShape: a hot pipe across a flat channel 4 x 1.
 
     Cold fluid enters on the left, flows around the pipe and leaves on the right.
@@ -90,7 +92,8 @@ def make_flow_template(folder="."):
         ("pipe", "wall", ""), ("pipe", "temperature", 80),
         ("outlet", "outlet", ""),
     ])
-    print(text("template", points=points, conditions=conditions))
+    if not quiet:
+        print(text("template", points=points, conditions=conditions))
 
 
 def _new_files(folder):

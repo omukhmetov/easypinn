@@ -12,4 +12,4 @@ __all__ = [
     "Heat1D", "Poisson2D", "PoissonShape", "FlowShape", "Geometry", "Flux",
     "make_template", "make_channel_template", "make_flow_template", "set_language", "EasyPinnError",
 ]
-__version__ = "0.5.0.dev0"
+__version__ = "0.6.0.dev0"

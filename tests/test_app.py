@@ -1,0 +1,130 @@
+"""The page without code: its server, called the way the page calls it."""
+
+import http.client
+import json
+import threading
+import time
+from urllib.parse import urlencode
+
+import pytest
+
+from easypinn import set_language
+from easypinn.app import EXAMPLES, make_server
+
+
+class Page:
+    def __init__(self, server):
+        self.server, self.key = server, server.key
+
+    def ask(self, method, path, given=None, body=None, key=None, host=None):
+        connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=60)
+        key = self.key if key is None else key
+        headers = {"X-Easypinn-Key": key} | ({"Host": host} if host else {})
+        if isinstance(body, dict):
+            body = json.dumps(body)
+        connection.request(method, f"{path}?{urlencode({'key': key, 'language': 'en', **(given or {})})}", body, headers)
+        reply = connection.getresponse()
+        content = reply.read()
+        connection.close()
+        return reply.status, content
+
+    def get(self, path, **given):
+        status, content = self.ask("GET", path, given)
+        assert status == 200, content
+        return content
+
+    def post(self, path, body=None, status=200, **given):
+        found, content = self.ask("POST", path, given, body)
+        assert found == status, content
+        return json.loads(content)
+
+    def order(self, task, **changes):
+        example = self.post("/example", task=task)
+        rows = [{"group": group, "type": kind, "value": value}
+                for group, kinds in example["conditions"].items() for kind, value in kinds.items()]
+        small = {"layers": "2", "neurons": "8", "points": "100", "adam_steps": "5", "lbfgs_steps": "10"}
+        return example, {"shape": example["shape"], "task": task, "fields": example["fields"], "conditions": rows,
+                         "heat": True, "quality": "fast", "settings": small, **changes}
+
+    def finish(self, job):
+        for _ in range(600):
+            report = json.loads(self.get("/report", job=job))
+            if report["state"] != "running":
+                return report
+            time.sleep(0.1)
+        raise AssertionError("the calculation did not end")
+
+
+@pytest.fixture
+def page(tmp_path):
+    server = make_server(tmp_path)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield Page(server)
+    server.shutdown()
+    server.server_close()
+    set_language("en")
+
+
+@pytest.mark.parametrize("task", EXAMPLES)
+def test_example_from_start_to_answer(page, task):
+    example, order = page.order(task)
+    assert page.get("/shape.png", shape=example["shape"]).startswith(b"\x89PNG")
+    job = page.post("/solve", order)["job"]
+    report = page.finish(job)
+    assert report["state"] == "done" and report["status"] in ("good", "approximate", "bad")
+    assert report["networks"] == report["network"] == (2 if task == "flow" else 1)
+    assert page.get("/result.png", job=job).startswith(b"\x89PNG")
+    header = page.get("/answer.csv", job=job).decode().splitlines()[0]
+    assert header.startswith("x,y")
+    place = dict(zip(example["axes"], map(str, example["middle"])))
+    assert "temperature" in page.post("/value", place, job=job)["values"]
+
+
+def test_settings_reach_the_networks(page):
+    _, order = page.order("flow", heat_settings={"neurons": "9", "activation": "sin"}, seed="3")
+    page.finish(page.post("/solve", order)["job"])
+    options = page.server.workshop._job._options
+    assert options["neurons"] == 8 and options["seed"] == 3
+    assert options["heat"] == {"neurons": 9, "activation": "sin"}
+
+
+def test_uploads_with_decimal_commas(page):
+    points = page.get("/example", task="carried", file="points.csv").decode("utf-8-sig")
+    excel = points.replace(",", ";").replace(".", ",").encode("cp1251")
+    shape = page.post("/points", excel, name="C:\\мои\\точки.csv")
+    assert shape["name"] == "точки.csv" and {g["name"] for g in shape["groups"]} == {"inlet", "outlet", "walls"}
+    found = page.post("/conditions", "group;type;value\ninlet;inlet;20,5\nwalls;flux;2*x\noutlet;outlet;\n".encode(),
+                      shape=shape["shape"], task="carried")
+    assert found["conditions"] == {"inlet": {"temperature": "20.5"}, "walls": {"flux": "2*x"}, "outlet": {"insulated": ""}}
+
+
+def test_stop_and_only_one_at_a_time(page):
+    _, order = page.order("solid", settings={"lbfgs_steps": "50000"}, quality="high")
+    job = page.post("/solve", order)["job"]
+    assert "still running" in page.post("/solve", order, status=400)["problem"]
+    page.post("/stop", job=job)
+    assert page.finish(job)["state"] == "stopped"
+
+
+@pytest.mark.parametrize("task, change, message", [
+    ("solid", {"fields": {"conductivity": "steel"}}, 'conductivity: "steel" is not a number'),
+    ("solid", {"settings": {"layers": "2.5"}}, "whole number"),
+    ("solid", {"conditions": []}, "has no condition"),
+    ("flow", {"fields": {"viscosity": "0", "density": "1", "conductivity": "1", "heat_capacity": "1"}}, "greater than zero"),
+    ("flow", {"shape": "gone"}, "Load the points file again"),
+])
+def test_mistakes_are_explained(page, task, change, message):
+    """Those in the settings too: they are found when the training begins."""
+    _, order = page.order(task, **change)
+    status, content = page.ask("POST", "/solve", body=order)
+    problem = json.loads(content)["problem"] if status == 400 else page.finish(json.loads(content)["job"])["message"]
+    assert message in problem
+
+
+def test_other_sites_cannot_use_the_server(page):
+    assert page.server.server_address[0] == "127.0.0.1"
+    assert page.ask("GET", "/", host="evil.example")[0] == 403
+    assert page.ask("GET", "/report", key="wrong")[0] == 403
+    assert page.ask("POST", "/example", {"task": "solid"}, key="wrong")[0] == 403
+    assert page.ask("POST", "/example", {"task": "solid"}, host="evil.example")[0] == 403
+    assert page.ask("GET", "/../app.py")[0] == 404
