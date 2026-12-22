@@ -1,5 +1,7 @@
 """The steps every problem goes through in solve()."""
 
+import torch
+
 from .messages import text
 from .result import relative_error
 from .training import derivatives, settings_for, train
@@ -19,6 +21,7 @@ class Problem:
     """
 
     _hints = ()
+    _waviness = (1.0, 1.0)
     _quantity = "value"
 
     def solve(self, quality="normal", seed=0, quiet=False):
@@ -29,7 +32,7 @@ class Problem:
         settings = settings_for(quality)
         if not quiet:
             print(text("solving", name=type(self).__name__), flush=True)
-        network = train(self._system, settings, seed)
+        network = train(self._make_residual, settings, seed, self._waviness)
 
         def function(first, second):
             p, q = self._to_unit(first, second)
@@ -43,31 +46,32 @@ class Problem:
             print(result.message())
         return result
 
-    def _system(self, network, a, b):
+    def _make_residual(self, a, b):
         p, q = self._points(a, b)
         on_p, on_q, on_pp, on_qq = self._equation
 
+        # Everything that does not depend on the network is computed once.
         _, k_p, k_q, k_pp, k_qq = derivatives(self._known, p, q)
-        vector = on_p * k_p + on_q * k_q + on_pp * k_pp + on_qq * k_qq + self._load(p, q)
+        known = on_p * k_p + on_q * k_q + on_pp * k_pp + on_qq * k_qq + self._load(p, q)
+        f, f_p, f_q, f_pp, f_qq = derivatives(self._factor, p, q)
+        _, s_p, _, s_pp, _ = derivatives(lambda p, q: self._network_inputs(p, q)[0], p, q)
+        _, _, r_q, _, r_qq = derivatives(lambda p, q: self._network_inputs(p, q)[1], p, q)
+        s, r = self._network_inputs(p, q)
 
-        # Derivatives of factor * neuron, by the product and chain rules.
-        f, f_p, f_q, f_pp, f_qq = (d[:, None] for d in derivatives(self._factor, p, q))
-        _, s_p, _, s_pp, _ = (
-            d[:, None] for d in derivatives(lambda p, q: self._network_inputs(p, q)[0], p, q)
-        )
-        _, _, r_q, _, r_qq = (
-            d[:, None] for d in derivatives(lambda p, q: self._network_inputs(p, q)[1], p, q)
-        )
-        h, h_s, h_r, h_ss, h_rr = network.neurons(*self._network_inputs(p, q))
-        h_p, h_q = h_s * s_p, h_r * r_q
-        h_pp, h_qq = h_ss * s_p**2 + h_s * s_pp, h_rr * r_q**2 + h_r * r_qq
-        matrix = (
-            on_p * (f_p * h + f * h_p)
-            + on_q * (f_q * h + f * h_q)
-            + on_pp * (f_pp * h + 2 * f_p * h_p + f * h_pp)
-            + on_qq * (f_qq * h + 2 * f_q * h_q + f * h_qq)
-        )
-        return matrix / self._scale, vector / self._scale
+        # Coefficients of the network's output and its derivatives, by the
+        # product and chain rules applied to factor * network.
+        on_n = on_p * f_p + on_q * f_q + on_pp * f_pp + on_qq * f_qq
+        on_s = (on_p * f + 2 * on_pp * f_p) * s_p + on_pp * f * s_pp
+        on_r = (on_q * f + 2 * on_qq * f_q) * r_q + on_qq * f * r_qq
+        on_ss = on_pp * f * s_p**2
+        on_rr = on_qq * f * r_q**2
+        table = torch.stack([on_n, on_s, on_r, on_ss, on_rr]) / self._scale
+        known = known / self._scale
+
+        def residual(network):
+            return (table * torch.stack(network.with_derivatives(s, r))).sum(0) + known
+
+        return residual
 
     def _load(self, p, q):
         return 0.0

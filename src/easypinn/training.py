@@ -1,12 +1,10 @@
 """The neural network and its training. Users never need to touch this file.
 
-The network has one hidden layer. Its hidden weights are random and stay fixed;
-training finds the output weights. Our equations are linear, so the best output
-weights come from one least-squares problem instead of thousands of gradient
-steps. This is known as a physics-informed extreme learning machine (PIELM,
-Dwivedi and Srinivasan, 2019). A nonlinear equation would need another trainer.
+This is a classical PINN: a multilayer tanh network whose weights are all
+trained by gradient descent to make the equation hold at many random points.
 """
 
+import math
 from dataclasses import dataclass
 
 import torch
@@ -17,18 +15,18 @@ from .messages import fail
 
 @dataclass(frozen=True)
 class Settings:
-    neurons: int
+    width: int
+    depth: int
     points: int
+    adam: int
+    lbfgs: int
 
 
 QUALITY = {
-    "fast": Settings(neurons=150, points=900),
-    "normal": Settings(neurons=350, points=2000),
-    "high": Settings(neurons=800, points=4500),
+    "fast": Settings(width=24, depth=3, points=700, adam=300, lbfgs=700),
+    "normal": Settings(width=32, depth=3, points=1200, adam=500, lbfgs=1800),
+    "high": Settings(width=40, depth=4, points=2500, adam=1000, lbfgs=6000),
 }
-
-# How sharply the hidden neurons bend along each input. Every pair is tried.
-SHARPNESS = [(2, 2), (5, 5), (10, 10), (20, 20), (4, 12), (12, 4), (5, 30)]
 
 
 def settings_for(quality):
@@ -37,40 +35,52 @@ def settings_for(quality):
     return QUALITY[quality]
 
 
-class Network:
-    """output = sum of weight * tanh(slope . input + shift), plus a constant."""
+class Network(torch.nn.Module):
+    """A multilayer tanh network with two inputs from 0 to 1 and one output."""
 
-    def __init__(self, neurons, sharpness, seed):
-        # Our own random stream: the user's torch random state stays untouched.
-        random = torch.Generator().manual_seed(seed)
-        sharpness = torch.tensor(sharpness, dtype=DTYPE)
-        self.slopes = (2 * torch.rand(neurons, 2, dtype=DTYPE, generator=random) - 1) * sharpness
-        # Every neuron bends somewhere inside the unit square.
-        centers = torch.rand(neurons, 2, dtype=DTYPE, generator=random)
-        self.shifts = -(self.slopes * centers).sum(1)
-        self.weights = torch.zeros(neurons + 1, dtype=DTYPE)
+    def __init__(self, settings, waviness=(1.0, 1.0)):
+        super().__init__()
+        # Stretching a wavy input makes fast oscillations as easy as slow ones.
+        self.register_buffer("stretch", torch.tensor(waviness, dtype=DTYPE))
+        sizes = [2] + [settings.width] * settings.depth + [1]
+        self.layers = torch.nn.ModuleList(
+            torch.nn.Linear(a, b, dtype=DTYPE) for a, b in zip(sizes, sizes[1:])
+        )
+        for layer in self.layers:
+            torch.nn.init.xavier_normal_(layer.weight)
+            torch.nn.init.zeros_(layer.bias)
+        # Start from zero: before training the answer is just its known part.
+        torch.nn.init.zeros_(self.layers[-1].weight)
 
-    def __call__(self, first, second):
-        inputs = torch.stack([first, second], dim=1)
-        hidden = torch.tanh(inputs @ self.slopes.T + self.shifts)
-        return hidden @ self.weights[:-1] + self.weights[-1]
+    def forward(self, first, second):
+        return self.with_derivatives(first, second)[0]
 
-    def neurons(self, first, second):
-        """Each neuron's value and its first and second derivatives along both inputs."""
-        h = torch.tanh(torch.stack([first, second], dim=1) @ self.slopes.T + self.shifts)
-        slope = 1 - h**2
-        bend = -2 * h * slope
-        a, b = self.slopes[:, 0], self.slopes[:, 1]
+    def with_derivatives(self, first, second):
+        """Output and its first and second derivatives along both inputs.
 
-        def constant(value):
-            return torch.full((len(h), 1), value, dtype=DTYPE)
-
-        parts = [(h, 1.0), (slope * a, 0.0), (slope * b, 0.0), (bend * a**2, 0.0), (bend * b**2, 0.0)]
-        return [torch.cat([part, constant(last)], dim=1) for part, last in parts]
+        They are carried through the layers by the chain rule, which is several
+        times faster than asking autograd for second derivatives.
+        """
+        h = (2 * torch.stack([first, second], dim=1) - 1) * self.stretch
+        h1 = torch.zeros_like(h)
+        h1[:, 0] = 2 * self.stretch[0]
+        h2 = torch.zeros_like(h)
+        h2[:, 1] = 2 * self.stretch[1]
+        h11, h22 = torch.zeros_like(h), torch.zeros_like(h)
+        for number, layer in enumerate(self.layers):
+            h = layer(h)
+            h1, h2, h11, h22 = (part @ layer.weight.T for part in (h1, h2, h11, h22))
+            if number < len(self.layers) - 1:
+                h = torch.tanh(h)
+                slope = 1 - h**2
+                bend = -2 * h * slope
+                h11, h22 = bend * h1**2 + slope * h11, bend * h2**2 + slope * h22
+                h1, h2 = slope * h1, slope * h2
+        return [part[:, 0] for part in (h, h1, h2, h11, h22)]
 
 
 def derivatives(function, first, second):
-    """Value of function(first, second) and its derivatives, in the order of neurons()."""
+    """Value of function(first, second) and its derivatives, in the order of with_derivatives()."""
     first = first.detach().clone().requires_grad_()
     second = second.detach().clone().requires_grad_()
     # Adding zero keeps autograd happy when the function ignores an input.
@@ -88,23 +98,50 @@ def sample(count, seed):
     return points.clamp(1e-6, 1 - 1e-6).unbind(1)
 
 
-def train(make_system, settings, seed):
-    """Return the network that satisfies the equation best.
+def train(make_residual, settings, seed, waviness=(1.0, 1.0)):
+    """Return a network trained by Adam first and L-BFGS after it.
 
-    make_system(network, first, second) gives a matrix and a vector such that
-    matrix @ weights + vector is how far the equation is from being satisfied.
-    Networks of different sharpness compete on points they were not trained on.
+    make_residual(first, second) gives a function that says how far the equation
+    is from being satisfied by a network at those points. waviness is roughly how
+    many half-waves the answer has along each input.
     """
-    training, exam = sample(settings.points, seed), sample(500, seed + 1)
-    best, best_score = None, float("inf")
-    for sharpness in SHARPNESS:
-        network = Network(settings.neurons, sharpness, seed)
-        matrix, vector = make_system(network, *training)
-        network.weights = torch.linalg.lstsq(
-            matrix, -vector[:, None], rcond=1e-13, driver="gelsd"
-        ).solution[:, 0]
-        matrix, vector = make_system(network, *exam)
-        score = float((matrix @ network.weights + vector).square().mean())
-        if best is None or score < best_score:
-            best, best_score = network, score
-    return best
+    # The user's own torch random state stays untouched.
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(seed)
+        network = Network(settings, waviness)
+    residual = make_residual(*sample(settings.points, seed))
+    parameters = list(network.parameters())
+
+    def closure():
+        for parameter in parameters:
+            parameter.grad = None
+        loss = residual(network).square().mean()
+        loss.backward()
+        return loss
+
+    adam = torch.optim.Adam(parameters, lr=5e-3)
+    schedule = torch.optim.lr_scheduler.CosineAnnealingLR(adam, settings.adam, eta_min=5e-4)
+    for _ in range(settings.adam):
+        adam.step(closure)
+        schedule.step()
+
+    used = 0
+    last = math.inf
+    while used < settings.lbfgs:
+        # L-BFGS sometimes stops too early; a fresh start usually gets it going again.
+        lbfgs = torch.optim.LBFGS(
+            parameters,
+            max_iter=settings.lbfgs - used,
+            max_eval=2 * settings.lbfgs,
+            history_size=100,
+            tolerance_grad=1e-12,
+            tolerance_change=1e-16,
+            line_search_fn="strong_wolfe",
+        )
+        lbfgs.step(closure)
+        used += max(lbfgs.state[parameters[0]]["n_iter"], 1)
+        loss = closure().item()
+        if not loss < 0.99 * last:
+            break
+        last = loss
+    return network.requires_grad_(False)

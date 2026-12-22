@@ -72,6 +72,15 @@ class _Segment(Problem):
         jump = self._corner_left * (1 - x) + self._corner_right * x
         return self._initial(x * self.length) - line - jump
 
+    def _curvature(self, shape):
+        """Size of the second derivative relative to the shape itself: (pi*k)**2 for sin(pi*k*x)."""
+        x = torch.linspace(0, 1, 401, dtype=DTYPE)
+        values = shape(x)
+        size = float(values.norm())
+        if size <= 1e-9 * self._scale:
+            return 0.0
+        return float(torch.diff(values, n=2).norm()) / size / float(x[1] - x[0]) ** 2
+
     def _grid(self, nodes=401, moments=41):
         x = np.linspace(0, 1, nodes)
         t = np.linspace(0, self._end, moments)
@@ -96,11 +105,8 @@ class Heat1D(_Segment):
         self.diffusivity = number("diffusivity", diffusivity, positive=True)
         self._setup(length, left, right, initial, time, lambda L: self.diffusivity / L**2)
         # A finely waved start fades faster: compare its curvature with its size.
-        x = torch.linspace(0, 1, 401, dtype=DTYPE)
-        start = self._start_above_ends(x)
-        bend = torch.diff(start, n=2) / (x[1] - x[0]) ** 2
-        size = float(start.norm())
-        rate = float(bend.norm()) / size if size > 1e-9 * self._scale else 0.0
+        rate = self._curvature(self._start_above_ends)
+        self._waviness = (max(math.sqrt(rate) / math.pi, 1.0), 1.0)
         self._fade_time = 1 / min(max(rate, 10.0), 1e4)
         # How fast each end changes at first, minus the pace that the start asks for.
         self._pace_left, self._pace_right = (
@@ -203,6 +209,13 @@ class Wave1D(_Segment):
                 fail("ends_mismatch", name="initial_velocity", side=side,
                      got=f"{got:.4g}", expected=f"{wanted:.4g}")
 
+    @property
+    def _waviness(self):
+        # A shape sin(pi*k*x) also swings k*time half-waves in dimensionless time.
+        rates = [self._curvature(self._start_above_ends), self._curvature(self._push)]
+        tone = min(max(math.sqrt(max(rates)) / math.pi, 1.0), 40.0)
+        return (tone, max(tone * self._end / 2, 1.0))
+
     # u_tt - u_xx = 0
     _equation = (0.0, 0.0, -1.0, 1.0)
 
@@ -213,12 +226,21 @@ class Wave1D(_Segment):
         return x, t / self._end
 
     def _factor(self, x, t):
-        return 4 * x * (1 - x) * t**2 / (1 + t**2) * self._scale
+        return 4 * x * (1 - x) * self._swing(t) * self._scale
 
     def _known(self, x, t):
+        moving = self._start_above_ends(x) + t * self._push(x)
+        return self._between_ends(x, t) + moving * (1 - self._swing(t))
+
+    def _swing(self, t):
+        """Goes from 0 at the start to 1 within about one swing of the shortest wave."""
+        phase = (self._waviness[0] * t) ** 2
+        return phase / (1 + phase)
+
+    def _push(self, x):
+        """Starting velocity above that of the ends."""
         line_velocity = _derivative(self._left, 0) * (1 - x) + _derivative(self._right, 0) * x
-        push = (self._velocity(x * self.length) - line_velocity) / self._pace
-        return self._between_ends(x, t) + (self._start_above_ends(x) + t * push) / (1 + t**2)
+        return (self._velocity(x * self.length) - line_velocity) / self._pace
 
     def _reference(self):
         """Leapfrog scheme; one cell per step, where it has almost no error of its own."""

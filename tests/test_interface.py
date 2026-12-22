@@ -15,7 +15,7 @@ from easypinn.training import QUALITY, Settings
 
 @pytest.fixture(autouse=True)
 def quick(monkeypatch):
-    monkeypatch.setitem(QUALITY, "fast", Settings(neurons=20, points=80))
+    monkeypatch.setitem(QUALITY, "fast", Settings(width=8, depth=1, points=64, adam=5, lbfgs=5))
     yield
     easypinn.set_language("en")
 
