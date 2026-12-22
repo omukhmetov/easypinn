@@ -9,7 +9,7 @@ import pytest
 
 from easypinn import EasyPinnError, Flux, Geometry, PoissonShape
 from easypinn.result import relative_error
-from easypinn.shape import shape_area
+from easypinn.mesh import measures
 from easypinn.training import QUALITY, Settings
 
 
@@ -63,11 +63,11 @@ def write(tmp_path):
 
 @pytest.fixture
 def quick(monkeypatch):
-    monkeypatch.setitem(QUALITY, "fast", Settings(width=8, depth=1, points=64, adam=5, lbfgs=5))
+    monkeypatch.setitem(QUALITY, "fast", Settings(layers=1, neurons=8, points=64, adam_steps=5, lbfgs_steps=5))
 
 
 def area(shape):
-    return shape_area(shape.nodes, shape.triangles)
+    return measures(shape.nodes, shape.cells).sum()
 
 
 def test_ring_with_shuffled_points(write):
@@ -95,7 +95,7 @@ def test_russian_excel_file(write):
 
 
 @pytest.mark.parametrize("rows, header, words", [
-    (SQUARE, "a,b,c", "must name the columns"),
+    (SQUARE, "a,b,c", "must name the columns x, y, group"),
     ([(0.5, "abc", "left")] + SQUARE, "x,y,group", 'line 2, column y: "abc" is not a number'),
     ([(x, y, "") for x, y, _ in SQUARE], "x,y,group", "group column is empty"),
     (SQUARE[:5], "x,y,group", "only 5 points"),

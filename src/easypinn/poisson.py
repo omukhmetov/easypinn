@@ -14,20 +14,23 @@ from .result import PlaneResult
 
 
 class Poisson2D(Problem):
-    """Steady state on a rectangle: -(u_xx + u_yy) = source.
+    """Steady state on a rectangle: -conductivity * (u_xx + u_yy) = source.
 
     A positive source heats the plate.
     source: a number or a string with x and y.
     edges: value on all four edges. Or give left and right (strings with y)
     and top and bottom (strings with x) separately.
+    conductivity: thermal conductivity of the material, a number.
     """
 
     _hints = ("hint_smoother",)
     _result_type = PlaneResult
 
-    def __init__(self, width, height, source, edges=None, *, left=None, right=None, top=None, bottom=None):
+    def __init__(self, width, height, source, edges=None, *, left=None, right=None, top=None, bottom=None,
+                 conductivity=1):
         self.width = number("width", width, positive=True)
         self.height = number("height", height, positive=True)
+        self.conductivity = number("conductivity", conductivity, positive=True)
         sides = {"left": left, "right": right, "top": top, "bottom": bottom}
         given = [value is not None for value in sides.values()]
         if (edges is None and not all(given)) or (edges is not None and any(given)):
@@ -44,7 +47,7 @@ class Poisson2D(Problem):
         line = torch.linspace(0, 1, 201, dtype=DTYPE)
         values = {name: require_finite(name, self._side(name, line)) for name in self._sides}
         x, y = (part.reshape(-1) for part in torch.meshgrid(line[::4], line[::4], indexing="ij"))
-        source = require_finite("source", self._source(x * self.width, y * self.height))
+        source = require_finite("source", self._heating(x * self.width, y * self.height))
         self._short = min(self.width, self.height)
         everything = torch.cat(list(values.values()))
         size = float(everything.abs().max())
@@ -60,6 +63,9 @@ class Poisson2D(Problem):
                 if abs(jump) > 1e-9 * self._scale:
                     self._jumps.append((cx, cy, jump))
 
+    def _heating(self, x, y):
+        return self._source(x, y) / self.conductivity
+
     def _side(self, name, place):
         return self._sides[name](place * (self.height if name in ("left", "right") else self.width))
 
@@ -72,7 +78,7 @@ class Poisson2D(Problem):
         return (0.0, 0.0, (self._short / self.width) ** 2, (self._short / self.height) ** 2)
 
     def _load(self, x, y):
-        return self._source(x * self.width, y * self.height) * self._short**2
+        return self._heating(x * self.width, y * self.height) * self._short**2
 
     def _points(self, a, b):
         return a, b
@@ -128,7 +134,7 @@ class Poisson2D(Problem):
         # Rows of the grid are y, columns are x.
         matrix = kron(identity(n), second) / hx**2 + kron(second, identity(n)) / hy**2
         px, py = np.meshgrid(inner * self.width, inner * self.height)
-        right_side = -self._source(torch.tensor(px.ravel()), torch.tensor(py.ravel())).numpy().reshape(n, n).copy()
+        right_side = -self._heating(torch.tensor(px.ravel()), torch.tensor(py.ravel())).numpy().reshape(n, n).copy()
         right_side[:, 0] -= self._side("left", places).numpy() / hx**2
         right_side[:, -1] -= self._side("right", places).numpy() / hx**2
         right_side[0] -= self._side("bottom", places).numpy() / hy**2

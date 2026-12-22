@@ -1,22 +1,22 @@
-"""Geometry: a flat shape read from a CSV file with a cloud of points.
+"""Geometry: a flat or solid shape read from a CSV file with a cloud of points.
 
-The file needs columns x, y and group. Points on the outline carry the name of
-their group ("hole", "left", ...); points inside have an empty group. Order does
-not matter. An optional column value holds the boundary value of each point.
+The file needs columns x, y and group; a column z makes the shape solid (3D).
+Points on the outline carry the name of their group ("hole", "left", ...);
+points inside have an empty group. Order does not matter. Optional columns:
+value (the boundary value of a point) and nx, ny, nz (direction outward).
 """
 
 import csv
-import io
-import math
-from pathlib import Path
 
 import numpy as np
 from scipy.spatial import Delaunay, cKDTree
 
+from .mesh import measures, outline, outward_normals
 from .messages import fail, text
+from .tables import Table
 
 _COLUMNS = {
-    "x": "x", "y": "y", "group": "group", "value": "value",
+    "x": "x", "y": "y", "z": "z", "group": "group", "value": "value", "nx": "nx", "ny": "ny", "nz": "nz",
     "х": "x", "у": "y", "группа": "group", "значение": "value",  # Cyrillic
 }
 _INSIDE = {"", "inside", "interior", "внутри"}
@@ -26,64 +26,90 @@ class Geometry:
     """A shape from a CSV file. Call plot() to check that it was understood correctly."""
 
     def __init__(self, file):
-        self.name = Path(file).name
-        points, labels, values = _read(file)
-        self._merge(points, labels, values)
-        self._find_outline()
-        self._make_mesh()
+        table = Table(file, _COLUMNS, ("x", "y", "group"))
+        self.name = table.name
+        self.axes = ("x", "y", "z") if "z" in table.columns else ("x", "y")
+        self.dimensions = len(self.axes)
+        directions = [f"n{axis}" for axis in self.axes]
+        has_normals = set(directions) <= set(table.columns)
+
+        points, labels, values, normals = [], [], [], []
+        for line, record in table.rows:
+            points.append([table.number(line, record, axis) for axis in self.axes])
+            label = record.get("group", "")
+            labels.append("" if label.lower() in _INSIDE else label)
+            values.append(table.number(line, record, "value") if record.get("value") else None)
+            if has_normals:
+                given = labels[-1] and any(record.get(name) for name in directions)
+                normals.append([table.number(line, record, name) if given else 0.0 for name in directions])
+        least = 8 if self.dimensions == 2 else 20
+        if len(points) < least:
+            fail("few_outline", name=self.name, count=len(points), least=least)
+        self._merge(np.array(points), labels, values, np.array(normals) if has_normals else None)
+        if len(self._outline) < least:
+            fail("few_outline", name=self.name, count=len(self._outline), least=least)
+
+        spots = self.points[self._outline]
+        self.spacing = float(np.median(cKDTree(spots).query(spots, k=2)[0][:, 1]))
+        if self.dimensions == 2 and self._normals is None:
+            inside = _Loops(self.name, spots)
+        else:
+            inside = _Surface(self.name, self.points, self._outline, self._normals)
+        self._make_mesh(inside)
 
     def __repr__(self):
-        inside = len(self.points) - len(self._outline)
         counts = ", ".join(f"{name} ({len(self.groups[name])})" for name in self.groups)
-        return text("geometry", name=self.name, inside=inside, groups=counts)
+        inside = len(self.points) - len(self._outline)
+        return text("geometry", name=self.name, dimensions=self.dimensions, inside=inside, groups=counts)
 
     def plot(self, save=None):
         """Draw the points, colored by group. save="file.png" writes it to a file."""
-        import matplotlib.pyplot as plt
+        from .drawing import draw_groups
 
-        figure, axes = plt.subplots(figsize=(6.4, 4.8), layout="constrained")
-        axes.triplot(*self.nodes.T, self.triangles, color="#d9d9d9", linewidth=0.5, zorder=0)
-        colors = plt.get_cmap("tab10")
-        for number, (name, members) in enumerate(self.groups.items()):
-            axes.scatter(*self.points[members].T, s=14, color=colors(number % 10), label=name)
-        axes.set_aspect("equal")
-        axes.set_xlabel(text("position"))
-        axes.set_ylabel(text("position_y"))
-        axes.legend(frameon=False, loc="center left", bbox_to_anchor=(1, 0.5))
-        if save is not None:
-            figure.savefig(save, dpi=150, bbox_inches="tight")
-        elif plt.isinteractive() or plt.get_backend().lower() != "agg":
-            plt.show()
-        return figure
+        return draw_groups(self, {name: name for name in self.groups}, save)
 
-    def contains(self, x, y):
+    def save_conditions(self, file):
+        """Write a conditions file with one line per group, ready to be filled in."""
+        with open(file, "w", newline="", encoding="utf-8-sig") as out:
+            writer = csv.writer(out)
+            writer.writerow(["group", "type", "value"])
+            writer.writerows([name, "temperature", ""] for name in self.groups)
+
+    def contains(self, *place):
         """Whether each point is inside the shape or on its outline."""
-        places = np.stack(np.broadcast_arrays(np.asarray(x, float), np.asarray(y, float)), axis=-1)
-        flat = places.reshape(-1, 2)
-        corners = self.nodes[self.triangles]
-        a, b, c = corners[:, 0], corners[:, 1], corners[:, 2]
-        area = _cross(b - a, c - a)
-        out = np.empty(len(flat), bool)
-        for i, p in enumerate(flat):
-            parts = np.stack([_cross(b - a, p - a), _cross(c - b, p - b), _cross(a - c, p - c)]) / area
-            out[i] = (parts >= -1e-9).all(0).any()
-        return out.reshape(places.shape[:-1])
+        places = np.stack(np.broadcast_arrays(*(np.asarray(p, float) for p in place)), axis=-1)
+        flat = places.reshape(-1, self.dimensions)
+        found = self._delaunay.find_simplex(flat, tol=1e-9)
+        inside = (found >= 0) & self._kept[found]
+        if len(flat) <= 50:
+            # On an inner outline the search may pick the empty side: look at every cell.
+            corners = self.nodes[self.cells[measures(self.nodes, self.cells) > 1e-7 * self.spacing**self.dimensions]]
+            system = np.concatenate([np.ones((*corners.shape[:2], 1)), corners], axis=2)
+            shares = np.linalg.inv(system)
+            for i in np.flatnonzero(~inside):
+                inside[i] = (np.einsum("k,tkj->tj", [1.0, *flat[i]], shares) > -1e-7).all(1).any()
+        return inside.reshape(places.shape[:-1])
 
-    def _merge(self, points, labels, values):
+    def _merge(self, points, labels, values, normals):
         """Join points given twice: a corner may belong to two groups."""
-        size = float(np.ptp(points, axis=0).max())
-        if not size > 0 or np.ptp(points, axis=0).min() < 1e-9 * size:
+        extent = np.ptp(points, axis=0)
+        self.size = float(extent.max())
+        if not self.size > 0 or extent.min() < 1e-9 * self.size:
             fail("flat_cloud", name=self.name)
-        self.size = size
         unique, places = np.unique(
-            np.round((points - points.min(0)) / (size * 1e-7)), axis=0, return_inverse=True
+            np.round((points - points.min(0)) / (self.size * 1e-7)), axis=0, return_inverse=True
         )
         places = places.ravel()
-        self.points = np.zeros((len(unique), 2))
+        self.points = np.zeros((len(unique), self.dimensions))
         self.points[places] = points
+        self._normals = None
+        if normals is not None:
+            length = np.linalg.norm(normals, axis=1)[:, None]
+            self._normals = np.zeros_like(self.points)
+            np.add.at(self._normals, places, np.divide(normals, length, where=length > 0, out=np.zeros_like(normals)))
         self.groups, self.file_values = {}, {}
         for place, label, value in zip(places.tolist(), labels, values):
-            if label.lower() in _INSIDE:
+            if not label:
                 continue
             members = self.groups.setdefault(label, [])
             if place not in self.file_values.setdefault(label, {}):
@@ -93,15 +119,76 @@ class Geometry:
             fail("no_groups", name=self.name)
         self._outline = sorted({place for members in self.groups.values() for place in members})
 
-    def _find_outline(self):
-        """Connect outline points into closed loops, using only their positions.
+    def _make_mesh(self, inside):
+        nodes = self.points
+        on_outline = np.zeros(len(nodes), bool)
+        on_outline[self._outline] = True
+        outside = np.flatnonzero(~on_outline)
+        outside = outside[inside.clearly_outside(nodes[outside])]
+        if len(outside):
+            self._no_group(nodes[outside])
 
-        Each point is joined to its nearest neighbor and to the nearest one that
-        lies in a clearly different direction.
-        """
-        spots = self.points[self._outline]
-        if len(spots) < 8:
-            fail("few_outline", name=self.name, count=len(spots))
+        enough = len(self._outline) // 2 if self.dimensions == 2 else len(self._outline) // 4
+        if (~on_outline).sum() < enough:
+            # Only an outline, or nearly so: fill the inside with a grid of our own.
+            low, high = nodes.min(0), nodes.max(0)
+            step = max(self.spacing, (np.prod(high - low) / 4000) ** (1 / self.dimensions))
+            grid = np.stack(np.meshgrid(*(np.arange(a + step / 2, b, step) for a, b in zip(low, high))), -1)
+            grid = grid.reshape(-1, self.dimensions)
+            grid = grid[cKDTree(nodes).query(grid)[0] > 0.6 * step]
+            nodes = np.vstack([nodes, grid[inside.contains(grid)]])
+        # A point almost touching the outline from inside would push cells through it.
+        tree = cKDTree(nodes[self._outline])
+        gap = tree.query(nodes[self._outline], k=3)[0][:, 1:].mean(1)
+        distance, near = tree.query(nodes)
+        chosen = np.flatnonzero((distance > 0.45 * gap[near]) | np.isin(np.arange(len(nodes)), self._outline))
+        self._delaunay = Delaunay(nodes[chosen])
+        cells = chosen[self._delaunay.simplices]
+        on_outline = np.append(on_outline, np.zeros(len(nodes) - len(on_outline), bool))
+        solid = measures(nodes, cells) > 1e-7 * self.spacing**self.dimensions
+        # Completely flat cells have no inside. One between other kept cells holds
+        # them together; one lying on the surface only blurs the outline.
+        self._kept = kept = ~solid | inside.cells(nodes, cells, on_outline)
+        while True:
+            beside = self._delaunay.neighbors
+            open_side = ((beside < 0) | ~kept[beside]).any(1)
+            drop = kept & ~solid & open_side
+            if not drop.any():
+                break
+            kept[drop] = False
+        if not self._kept.any():
+            fail("flat_cloud", name=self.name)
+        self.nodes, self.cells = nodes, cells[self._kept]
+        self.faces, self._behind = outline(self.cells)
+        self.normals = outward_normals(nodes, self.faces, self._behind)
+
+        used = np.unique(self.faces)
+        bare = used[~on_outline[used]]
+        lost = np.setdiff1d(self._outline, used)
+        if self.dimensions == 2 and len(bare):
+            self._no_group(nodes[bare])
+        if self.dimensions == 3:
+            # A few odd cells at the surface do no harm; many mean a misread shape.
+            if len(bare) > 0.03 * len(self._outline):
+                self._no_group(nodes[bare])
+            if len(lost) > 0.03 * len(self._outline):
+                fail("unclear_surface", name=self.name, place=self.place(nodes[lost[0]]))
+
+    def _no_group(self, places):
+        fail("no_group_point", name=self.name, count=len(places), place=self.place(places[0]))
+
+    def place(self, point):
+        return ", ".join(f"{axis}={value:.4g}" for axis, value in zip(self.axes, point))
+
+
+class _Loops:
+    """The inside of a flat shape: outline points are connected into closed loops.
+
+    Each point is joined to its nearest neighbor and to the nearest one that
+    lies in a clearly different direction.
+    """
+
+    def __init__(self, name, spots):
         distance, near = cKDTree(spots).query(spots, k=min(len(spots), 24))
         edges = set()
         for i in range(len(spots)):
@@ -115,11 +202,10 @@ class Geometry:
         count = np.bincount(np.array(list(edges)).ravel(), minlength=len(spots))
         if (count != 2).any():
             x, y = spots[int(np.argmax(count != 2))]
-            fail("open_outline", name=self.name, x=f"{x:.4g}", y=f"{y:.4g}")
+            fail("open_outline", name=name, place=f"x={x:.4g}, y={y:.4g}")
         self._loops = np.array([(spots[i], spots[j]) for i, j in edges])
-        self.spacing = float(np.median(np.linalg.norm(self._loops[:, 0] - self._loops[:, 1], axis=1)))
 
-    def _in_loops(self, places):
+    def contains(self, places):
         """Even-odd rule: a ray from an inside point crosses the outline an odd number of times."""
         (x1, y1), (x2, y2) = self._loops[:, 0].T, self._loops[:, 1].T
         x, y = places[:, :1], places[:, 1:]
@@ -128,87 +214,95 @@ class Geometry:
             right = x < (x2 - x1) * (y - y1) / (y2 - y1) + x1
         return (crosses & right).sum(1) % 2 == 1
 
-    def _make_mesh(self):
-        nodes = self.points
-        if len(nodes) - len(self._outline) < len(self._outline) // 2:
-            # Only an outline, or nearly so: fill the inside with a grid of our own.
-            low, high = nodes.min(0), nodes.max(0)
-            step = max(self.spacing, math.sqrt(np.prod(high - low) / 3000))
-            grid = np.stack(np.meshgrid(*(np.arange(a + step / 2, b, step) for a, b in zip(low, high))), -1)
-            grid = grid.reshape(-1, 2)
-            grid = grid[self._in_loops(grid)]
-            if len(grid):
-                grid = grid[cKDTree(nodes).query(grid)[0] > 0.6 * step]
-            nodes = np.vstack([nodes, grid])
-        triangles = Delaunay(nodes).simplices
-        corners = nodes[triangles]
-        area = np.abs(_cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]))
-        keep = self._in_loops(corners.mean(1)) & (area > 1e-9 * self.size**2)
-        self.nodes, self.triangles = nodes, triangles[keep]
-        if not keep.any():
-            fail("flat_cloud", name=self.name)
+    def clearly_outside(self, places):
+        return ~self.contains(places)
 
-        on_outline = np.zeros(len(nodes), bool)
-        on_outline[self._outline] = True
-        self.edges = outline_edges(self.triangles)
-        stray = np.unique(self.edges)[~on_outline[np.unique(self.edges)]]
-        outside = np.flatnonzero(~self._in_loops(self.points) & ~on_outline[: len(self.points)])
-        stray = np.concatenate([stray, outside])
-        if len(stray):
-            x, y = nodes[stray[0]]
-            fail("no_group_point", name=self.name, count=len(stray), x=f"{x:.4g}", y=f"{y:.4g}")
+    def cells(self, nodes, cells, on_outline):
+        return self.contains(nodes[cells].mean(1))
 
 
-def _cross(a, b):
-    return a[..., 0] * b[..., 1] - a[..., 1] * b[..., 0]
+class _Surface:
+    """The inside of a solid shape, found from the outward direction at each surface point.
 
+    The direction comes from the file (nx, ny, nz) or is estimated: a plane is
+    fitted to the neighbors, and the points inside tell which side is inner.
+    """
 
-def outline_edges(triangles):
-    """Edges that belong to one triangle only."""
-    edges = np.sort(np.concatenate([triangles[:, [0, 1]], triangles[:, [1, 2]], triangles[:, [2, 0]]]), axis=1)
-    unique, count = np.unique(edges, axis=0, return_counts=True)
-    return unique[count == 1]
+    def __init__(self, name, points, outline_points, normals):
+        self._spots = spots = points[outline_points]
+        self._d = d = points.shape[1]
+        self._tree = cKDTree(spots)
+        # Ignore copies of neighbors lying across a thin wall: use few of them.
+        k = min(9 if d == 3 else 4, len(spots) - 1)
+        distance, near = self._tree.query(spots, k=k + 1)
+        self._gap = distance[:, 1 : d + 1].mean(1)
+        # Share of the surface that belongs to each point.
+        reach = distance[:, -1]
+        self._share = np.pi * reach**2 / (k + 0.5) if d == 3 else 2 * reach / (k + 0.5)
 
+        inner = np.delete(points, outline_points, axis=0)
+        if normals is not None:
+            self._normals = normals[outline_points]
+            empty = np.linalg.norm(self._normals, axis=1) < 1e-9
+            if empty.any():
+                place = ", ".join(f"{a}={v:.4g}" for a, v in zip("xyz", spots[np.argmax(empty)]))
+                fail("no_normal", name=name, place=place)
+        else:
+            if len(inner) < max(len(spots) // 20, 5):
+                fail("need_inside", name=name)
+            away, close = cKDTree(inner).query(spots, k=min(6, len(inner)))
+            weight = 1 / away**2
+            toward = ((inner[close] - spots[:, None]) * weight[..., None]).sum(1)
+            toward /= np.linalg.norm(toward, axis=1)[:, None]
+            few = near[:, : 7 if d == 3 else 3]
+            offsets = spots[few] - spots[few].mean(1, keepdims=True)
+            size, axes = np.linalg.eigh(np.einsum("ipk,ipl->ikl", offsets, offsets))
+            flat = axes[:, :, 0]
+            flat = flat * np.where((flat * toward).sum(1) > 0, -1.0, 1.0)[:, None]
+            # On a sharp edge the neighbors do not form a plane: take the middle
+            # direction between the flat parts that meet there.
+            sharp = size[:, 0] > 0.02 * size[:, 1]
+            around = (flat[near] * ~sharp[near][..., None]).sum(1)
+            lost = np.linalg.norm(around, axis=1) < 0.3
+            around[lost] = -toward[lost]
+            self._normals = np.where(sharp[:, None], around, flat)
+        self._normals = self._normals / np.linalg.norm(self._normals, axis=1)[:, None]
 
-def _read(file):
-    path = Path(file)
-    if not path.is_file():
-        fail("no_file", name=path)
-    raw = path.read_bytes()
-    try:
-        content = raw.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        content = raw.decode("cp1251", errors="replace")  # Excel on Russian Windows
-    first_line = next((line for line in content.splitlines() if line.strip()), "")
-    separator = max(";\t,", key=first_line.count)
-    rows = csv.reader(io.StringIO(content), delimiter=separator)
+    def _winding(self, places):
+        """How many times the surface wraps around a place: 1 inside, 0 outside."""
+        full = 4 * np.pi if self._d == 3 else 2 * np.pi
+        out = []
+        for part in np.array_split(places, len(places) // 500 + 1):
+            to = self._spots[None] - part[:, None]
+            length = np.linalg.norm(to, axis=2) + 1e-300
+            out.append((((to * self._normals).sum(2) / length**self._d) * self._share).sum(1) / full)
+        return np.concatenate(out)
 
-    header, points, labels, values = None, [], [], []
-    for row in rows:
-        cells = [cell.strip() for cell in row]
-        if not any(cells):
-            continue
-        if header is None:
-            header = [_COLUMNS.get(cell.lower()) for cell in cells]
-            if not {"x", "y", "group"} <= set(header):
-                fail("no_columns", name=path.name, found=", ".join(cells))
-            continue
-        record = dict(zip(header, cells))
+    def _height(self, places):
+        """Signed distance to the nearby surface, positive outside."""
+        distance, near = self._tree.query(places, k=2 * self._d)
+        weight = 1 / (distance**2 + (0.1 * self._gap[near]) ** 2)
+        lift = ((places[:, None] - self._spots[near]) * self._normals[near]).sum(2)
+        return (lift * weight).sum(1) / weight.sum(1)
 
-        def read_number(column):
-            cell = record.get(column, "")
-            try:
-                # With ";" or tabs between columns, Excel may write 0,5 for 0.5.
-                value = float(cell.replace(",", ".") if separator != "," else cell)
-            except ValueError:
-                value = math.nan
-            if not math.isfinite(value):
-                fail("bad_cell", name=path.name, line=rows.line_num, column=column, cell=cell)
-            return value
+    def contains(self, places):
+        if not len(places):
+            return np.zeros(0, bool)
+        distance, near = self._tree.query(places)
+        # The sum over points is exact only at a distance from them.
+        return np.where(distance > self._gap[near], self._winding(places) > 0.5, self._height(places) < 0)
 
-        points.append((read_number("x"), read_number("y")))
-        labels.append(record.get("group", ""))
-        values.append(read_number("value") if record.get("value") else None)
-    if len(points) < 8:
-        fail("few_outline", name=path.name, count=len(points))
-    return np.array(points), labels, values
+    def clearly_outside(self, places):
+        """Close to the surface the user's word is better than our estimate."""
+        distance, near = self._tree.query(places)
+        return (distance > 1.5 * self._gap[near]) & (self._winding(places) < 0.5)
+
+    def cells(self, nodes, cells, on_outline):
+        centers = nodes[cells].mean(1)
+        distance, near = self._tree.query(centers)
+        has_inner = ~on_outline[cells].all(1)
+        # A cell with a corner inside gets the benefit of the doubt.
+        limit = np.where(has_inner, 0.1 * self._gap[near], 0.0)
+        return np.where(
+            distance > self._gap[near], self._winding(centers) > 0.5, self._height(centers) < limit
+        )

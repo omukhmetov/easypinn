@@ -46,13 +46,11 @@ class Result:
     def __repr__(self):
         return self.message()
 
-    def _evaluate(self, first, second):
-        first, second = np.broadcast_arrays(np.asarray(first, float), np.asarray(second, float))
+    def _evaluate(self, *place):
+        place = np.broadcast_arrays(*(np.asarray(part, float) for part in place))
         with torch.no_grad():
-            out = self._function(
-                torch.tensor(first.ravel(), dtype=DTYPE), torch.tensor(second.ravel(), dtype=DTYPE)
-            )
-        return out.numpy().reshape(first.shape)
+            out = self._function(*(torch.tensor(part.ravel(), dtype=DTYPE) for part in place))
+        return out.numpy().reshape(place[0].shape)
 
     def _finish(self, figure, axes, save):
         import matplotlib.pyplot as plt
@@ -170,35 +168,39 @@ class PlaneResult(Result):
 
 
 class ShapeResult(Result):
-    """Solution u(x, y) on a shape from a CSV file."""
+    """Solution on a flat or solid shape from a CSV file."""
 
-    def at(self, x, y):
-        """Value at one point of the shape."""
-        x, y = number("x", x), number("y", y)
-        if not self.problem.geometry.contains(x, y):
-            fail("outside_shape", x=x, y=y)
-        return float(self._evaluate(x, y))
-
-    def plot(self, save=None):
-        """Draw a color map. save="file.png" writes it to a file."""
-        import matplotlib.pyplot as plt
-        from matplotlib.collections import LineCollection
-        from matplotlib.tri import Triangulation, UniformTriRefiner
-
+    def at(self, x, y, z=None):
+        """Value at one point of the shape; z is needed for solid shapes."""
         shape = self.problem.geometry
-        mesh = UniformTriRefiner(Triangulation(*shape.nodes.T, shape.triangles)).refine_triangulation(subdiv=1)
-        figure, axes = plt.subplots(figsize=(6.4, 4.8), layout="constrained")
-        u = self._evaluate(mesh.x, mesh.y)
-        image = axes.tripcolor(mesh, u, cmap="viridis", shading="gouraud", rasterized=True)
-        axes.add_collection(LineCollection(shape.nodes[shape.edges], colors="#333333", linewidths=0.8))
-        figure.colorbar(image, ax=axes, label=text(self.problem._quantity))
-        axes.set_aspect("equal")
-        axes.set_xlabel(text("position"))
-        axes.set_ylabel(text("position_y"))
+        given = {"x": x, "y": y} if z is None else {"x": x, "y": y, "z": z}
+        if len(given) != shape.dimensions:
+            fail("wrong_place", axes=", ".join(shape.axes))
+        place = [number(name, value) for name, value in given.items()]
+        if not shape.contains(*place):
+            fail("outside_shape", place=shape.place(place))
+        return float(self._evaluate(*place))
+
+    def plot(self, save=None, x=None, y=None, z=None):
+        """Draw a color map. save="file.png" writes it to a file.
+
+        A solid shape is drawn from outside and cut open. Choose the cut with
+        x=..., y=... or z=...; by default it goes through the middle.
+        """
+        from .drawing import draw_flat, draw_solid
+
+        cut = {axis: value for axis, value in (("x", x), ("y", y), ("z", z)) if value is not None}
+        shape = self.problem.geometry
+        if shape.dimensions == 2:
+            figure, axes = draw_flat(self)
+        else:
+            if len(cut) > 1:
+                fail("one_cut")
+            figure, axes = draw_solid(self, *next(iter(cut.items()), (None, None)))
         return self._finish(figure, axes, save)
 
     def save_csv(self, file):
-        """Write x, y and u for every point of the original cloud."""
-        points = self.problem.geometry.points
-        table = np.column_stack([points, self._evaluate(points[:, 0], points[:, 1])])
-        np.savetxt(file, table, delimiter=",", header="x,y,u", comments="", fmt="%.8g")
+        """Write the coordinates and u for every point of the original cloud."""
+        shape = self.problem.geometry
+        table = np.column_stack([shape.points, self._evaluate(*shape.points.T)])
+        np.savetxt(file, table, delimiter=",", header=",".join([*shape.axes, "u"]), comments="", fmt="%.8g")

@@ -1,10 +1,12 @@
 """The steps every problem goes through in solve()."""
 
+from dataclasses import asdict, fields
+
 import torch
 
-from .messages import text
+from .messages import fail, text
 from .result import percent, relative_error
-from .training import derivatives, settings_for, train
+from .training import Settings, derivatives, settings_for, train
 
 
 class Problem:
@@ -23,24 +25,32 @@ class Problem:
     _hints = ()
     _waviness = (1.0, 1.0)
     _reference_doubt = 0.0  # how inexact the classical solver itself may be
-    _quantity = "value"
+    _quantity = "temperature"
 
-    def solve(self, quality="normal", seed=0, quiet=False):
+    def solve(self, quality="normal", seed=0, quiet=False, **network_settings):
         """Train the network, compare it with a classical solver and return the result.
 
         quality: "fast", "normal" or "high". seed: change it to train again from another start.
+
+        Anything about the network can be set by hand; the rest comes from quality:
+        layers, neurons (in each layer), points (where the equation is checked),
+        adam_steps, lbfgs_steps (0 switches that optimizer off), learning_rate.
         """
-        settings = settings_for(quality)
+        known = [item.name for item in fields(Settings)]
+        for name in network_settings:
+            if name not in known:
+                fail("unknown_setting", name=name, known=", ".join(known))
+        settings = settings_for(quality, network_settings)
         if not quiet:
-            print(text("solving", name=type(self).__name__), flush=True)
+            print(text("solving", name=type(self).__name__, **asdict(settings)), flush=True)
         network = train(self._make_residual, settings, seed, self._waviness)
 
-        def function(first, second):
-            return self._answer(network, first, second)
+        def function(*place):
+            return self._answer(network, *place)
 
-        first, second, reference = self._reference()
+        *places, reference = self._reference()
         draft = self._result_type(self, function, 0.0)
-        error = relative_error(draft._evaluate(first, second), reference)
+        error = relative_error(draft._evaluate(*places), reference)
         result = self._result_type(self, function, error)
         if not quiet:
             print(result.message())
@@ -74,7 +84,7 @@ class Problem:
         table = torch.stack([on_n, on_s, on_r, on_ss, on_rr]) / self._scale
         known = known / self._scale
 
-        def residual(network):
+        def residual(network, stage):
             return (table * torch.stack(network.with_derivatives(s, r))).sum(0) + known
 
         return residual

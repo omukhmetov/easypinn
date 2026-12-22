@@ -1,0 +1,82 @@
+"""make_template: a pair of CSV files to start from."""
+
+import csv
+from pathlib import Path
+
+import numpy as np
+from scipy.spatial import cKDTree
+from scipy.stats import qmc
+
+from .messages import fail, text
+
+_CENTER, _RADIUS = np.array([0.8, 0.5]), 0.22
+_WIDTH, _DEPTH, _HEIGHT = 2.0, 1.0, 0.5
+
+_CONDITIONS = [
+    ("hole", "temperature", 100), ("left", "temperature", 20), ("right", "temperature", 20),
+    ("front", "insulated", ""), ("back", "insulated", ""),
+]
+
+
+def make_template(folder=".", dimensions=3):
+    """Write points.csv and conditions.csv: a block (3D) or a plate (2D) with a hole.
+
+    They work as they are; replace the numbers with your own shape.
+    """
+    if dimensions not in (2, 3):
+        fail("dimensions", value=repr(dimensions))
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    points, conditions = folder / "points.csv", folder / "conditions.csv"
+    for file in (points, conditions):
+        if file.exists():
+            fail("exists", name=file)
+
+    step = 0.05 if dimensions == 2 else 1 / 12
+    rows = _flat_outline(step)
+    if dimensions == 3:
+        levels = np.linspace(0, _HEIGHT, round(_HEIGHT / step) + 1)
+        rows = [(x, y, z, name) for z in levels for x, y, name in rows]
+        inner = _grid(step)
+        for name, z in (("bottom", 0.0), ("top", _HEIGHT)):
+            rows += [(x, y, z, name) for x, y in inner]
+    rows += _inside(rows, dimensions, 0.4 * step, 500 if dimensions == 2 else 1200)
+
+    axes = ["x", "y", "z"][:dimensions]
+    _write(points, [*axes, "group"], [[f"{c:.5g}" for c in row[:-1]] + [row[-1]] for row in rows])
+    lines = list(_CONDITIONS)
+    if dimensions == 3:
+        lines += [("bottom", "insulated", ""), ("top", "insulated", "")]
+    _write(conditions, ["group", "type", "value"], lines)
+    print(text("template", points=points, conditions=conditions))
+
+
+def _flat_outline(step):
+    along, across = round(_WIDTH / step), round(_DEPTH / step)
+    x, y = np.linspace(0, _WIDTH, along + 1), np.linspace(0, _DEPTH, across + 1)
+    rows = [(0.0, b, "left") for b in y] + [(_WIDTH, b, "right") for b in y]
+    rows += [(a, 0.0, "front") for a in x[1:-1]] + [(a, _DEPTH, "back") for a in x[1:-1]]
+    count = round(2 * np.pi * _RADIUS / step * 1.2)
+    angles = 2 * np.pi * np.arange(count) / count
+    return rows + [(*(_CENTER + _RADIUS * np.array([np.cos(a), np.sin(a)])), "hole") for a in angles]
+
+
+def _grid(step):
+    x = np.linspace(0, _WIDTH, round(_WIDTH / step) + 1)[1:-1]
+    y = np.linspace(0, _DEPTH, round(_DEPTH / step) + 1)[1:-1]
+    return [(a, b) for a in x for b in y if np.hypot(a - _CENTER[0], b - _CENTER[1]) > _RADIUS + 0.4 * step]
+
+
+def _inside(rows, dimensions, gap, count):
+    size = np.array([_WIDTH, _DEPTH, _HEIGHT])[:dimensions]
+    places = qmc.Sobol(dimensions, scramble=True, seed=0).random(4096) * size
+    far = np.hypot(*(places[:, :2] - _CENTER).T) > _RADIUS
+    clear = cKDTree(np.array([row[:-1] for row in rows], float)).query(places)[0] > gap
+    return [(*place, "") for place in places[far & clear][:count]]
+
+
+def _write(file, header, rows):
+    with open(file, "w", newline="", encoding="utf-8-sig") as out:
+        writer = csv.writer(out)
+        writer.writerow(header)
+        writer.writerows(rows)

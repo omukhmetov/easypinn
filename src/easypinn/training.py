@@ -5,44 +5,58 @@ trained by gradient descent to make the equation hold at many random points.
 """
 
 import math
-from dataclasses import dataclass
+import numbers
+from dataclasses import dataclass, replace
 
 import torch
 
 from .inputs import DTYPE
+from .inputs import number as check_number
 from .messages import fail
 
 
 @dataclass(frozen=True)
 class Settings:
-    width: int
-    depth: int
+    layers: int
+    neurons: int
     points: int
-    adam: int
-    lbfgs: int
+    adam_steps: int
+    lbfgs_steps: int
+    learning_rate: float = 5e-3
 
 
 QUALITY = {
-    "fast": Settings(width=24, depth=3, points=700, adam=300, lbfgs=700),
-    "normal": Settings(width=32, depth=3, points=1200, adam=500, lbfgs=1800),
-    "high": Settings(width=40, depth=4, points=2500, adam=1000, lbfgs=6000),
+    "fast": Settings(layers=3, neurons=24, points=700, adam_steps=300, lbfgs_steps=700),
+    "normal": Settings(layers=3, neurons=32, points=1200, adam_steps=500, lbfgs_steps=1800),
+    "high": Settings(layers=4, neurons=40, points=2500, adam_steps=1000, lbfgs_steps=6000),
 }
 
 
-def settings_for(quality):
+def settings_for(quality, manual):
+    """The chosen quality, with the numbers the user set by hand put on top."""
     if not isinstance(quality, str) or quality not in QUALITY:
         fail("quality", value=repr(quality))
-    return QUALITY[quality]
+    for name, value in manual.items():
+        if name == "learning_rate":
+            check_number(name, value, positive=True)
+            continue
+        least = 0 if name in ("adam_steps", "lbfgs_steps") else 1
+        if isinstance(value, bool) or not isinstance(value, numbers.Integral) or value < least:
+            fail("whole_number", name=name, least=least, value=repr(value))
+    settings = replace(QUALITY[quality], **manual)
+    if settings.adam_steps + settings.lbfgs_steps == 0:
+        fail("no_steps")
+    return settings
 
 
 class Network(torch.nn.Module):
-    """A multilayer tanh network with two inputs from 0 to 1 and one output."""
+    """A multilayer tanh network. Inputs run from 0 to 1, there is one output."""
 
     def __init__(self, settings, waviness=(1.0, 1.0)):
         super().__init__()
         # Stretching a wavy input makes fast oscillations as easy as slow ones.
         self.register_buffer("stretch", torch.tensor(waviness, dtype=DTYPE))
-        sizes = [2] + [settings.width] * settings.depth + [1]
+        sizes = [len(waviness)] + [settings.neurons] * settings.layers + [1]
         self.layers = torch.nn.ModuleList(
             torch.nn.Linear(a, b, dtype=DTYPE) for a, b in zip(sizes, sizes[1:])
         )
@@ -52,31 +66,30 @@ class Network(torch.nn.Module):
         # Start from zero: before training the answer is just its known part.
         torch.nn.init.zeros_(self.layers[-1].weight)
 
-    def forward(self, first, second):
-        return self.with_derivatives(first, second)[0]
+    def forward(self, *inputs):
+        h = (2 * torch.stack(inputs, dim=1) - 1) * self.stretch
+        for layer in self.layers[:-1]:
+            h = torch.tanh(layer(h))
+        return self.layers[-1](h)[:, 0]
 
-    def with_derivatives(self, first, second):
-        """Output and its first and second derivatives along both inputs.
+    def with_derivatives(self, *inputs):
+        """Output, its first derivative along each input, then the second ones.
 
         They are carried through the layers by the chain rule, which is several
         times faster than asking autograd for second derivatives.
         """
-        h = (2 * torch.stack([first, second], dim=1) - 1) * self.stretch
-        h1 = torch.zeros_like(h)
-        h1[:, 0] = 2 * self.stretch[0]
-        h2 = torch.zeros_like(h)
-        h2[:, 1] = 2 * self.stretch[1]
-        h11, h22 = torch.zeros_like(h), torch.zeros_like(h)
+        h = (2 * torch.stack(inputs, dim=1) - 1) * self.stretch
+        count = len(inputs)
+        firsts = 2 * torch.diag(self.stretch)[:, None, :].expand(count, *h.shape)
+        seconds = torch.zeros_like(firsts)
         for number, layer in enumerate(self.layers):
-            h = layer(h)
-            h1, h2, h11, h22 = (part @ layer.weight.T for part in (h1, h2, h11, h22))
+            h, firsts, seconds = layer(h), firsts @ layer.weight.T, seconds @ layer.weight.T
             if number < len(self.layers) - 1:
                 h = torch.tanh(h)
                 slope = 1 - h**2
-                bend = -2 * h * slope
-                h11, h22 = bend * h1**2 + slope * h11, bend * h2**2 + slope * h22
-                h1, h2 = slope * h1, slope * h2
-        return [part[:, 0] for part in (h, h1, h2, h11, h22)]
+                seconds = -2 * h * slope * firsts**2 + slope * seconds
+                firsts = slope * firsts
+        return [h[:, 0], *firsts[..., 0], *seconds[..., 0]]
 
 
 def derivatives(function, first, second):
@@ -92,47 +105,55 @@ def derivatives(function, first, second):
     return [part.detach() for part in (value, d1, d2, d11, d22)]
 
 
-def sample(count, seed):
-    """Evenly spread random points strictly inside the unit square."""
-    points = torch.quasirandom.SobolEngine(2, scramble=True, seed=seed).draw(count, dtype=DTYPE)
+def sample(count, dimensions, seed):
+    """Evenly spread random points strictly inside the unit square or cube."""
+    points = torch.quasirandom.SobolEngine(dimensions, scramble=True, seed=seed).draw(count, dtype=DTYPE)
     return points.clamp(1e-6, 1 - 1e-6).unbind(1)
 
 
 def train(make_residual, settings, seed, waviness=(1.0, 1.0)):
     """Return a network trained by Adam first and L-BFGS after it.
 
-    make_residual(first, second) gives a function that says how far the equation
-    is from being satisfied by a network at those points. waviness is roughly how
+    make_residual(*points) gives a function that says how far the equation
+    is from being satisfied by a network at those points. It is told the stage:
+    0 at first, 1 for the final polish. waviness is roughly how
     many half-waves the answer has along each input.
     """
     # The user's own torch random state stays untouched.
     with torch.random.fork_rng(devices=[]):
         torch.manual_seed(seed)
         network = Network(settings, waviness)
-    residual = make_residual(*sample(settings.points, seed))
+    residual = make_residual(*sample(settings.points, len(waviness), seed))
     parameters = list(network.parameters())
 
-    def closure():
+    def closure(stage):
         for parameter in parameters:
             parameter.grad = None
-        loss = residual(network).square().mean()
+        loss = residual(network, stage).square().mean()
         loss.backward()
         return loss
 
-    adam = torch.optim.Adam(parameters, lr=5e-3)
-    schedule = torch.optim.lr_scheduler.CosineAnnealingLR(adam, settings.adam, eta_min=5e-4)
-    for _ in range(settings.adam):
-        adam.step(closure)
-        schedule.step()
+    if settings.adam_steps:
+        rate = settings.learning_rate
+        adam = torch.optim.Adam(parameters, lr=rate)
+        schedule = torch.optim.lr_scheduler.CosineAnnealingLR(adam, settings.adam_steps, eta_min=rate / 10)
+        for _ in range(settings.adam_steps):
+            adam.step(lambda: closure(0))
+            schedule.step()
+    early = settings.lbfgs_steps // 3
+    _lbfgs(parameters, lambda: closure(0), early)
+    _lbfgs(parameters, lambda: closure(1), settings.lbfgs_steps - early)
+    return network.requires_grad_(False)
 
-    used = 0
-    last = math.inf
-    while used < settings.lbfgs:
+
+def _lbfgs(parameters, closure, steps):
+    used, last = 0, math.inf
+    while used < steps:
         # L-BFGS sometimes stops too early; a fresh start usually gets it going again.
         lbfgs = torch.optim.LBFGS(
             parameters,
-            max_iter=settings.lbfgs - used,
-            max_eval=2 * settings.lbfgs,
+            max_iter=steps - used,
+            max_eval=2 * steps,
             history_size=100,
             tolerance_grad=1e-12,
             tolerance_change=1e-16,
@@ -144,4 +165,3 @@ def train(make_residual, settings, seed, waviness=(1.0, 1.0)):
         if not loss < 0.99 * last:
             break
         last = loss
-    return network.requires_grad_(False)

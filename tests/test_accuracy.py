@@ -8,7 +8,7 @@ import math
 import numpy as np
 import pytest
 
-from easypinn import Heat1D, Poisson2D, Wave1D
+from easypinn import Heat1D, Poisson2D
 from easypinn.result import relative_error
 
 
@@ -39,20 +39,6 @@ def test_suddenly_heated_end_in_real_units():
         160 / (n * math.pi) * np.sin(n * np.pi * x / L) * np.exp(-D * (n * np.pi / L) ** 2 * t)
         for n in range(1, 200)
     )
-    check(result, x, t, exact)
-
-
-def test_string_full_period():
-    result = Wave1D(length=1, speed=1, left=0, right=0, initial="sin(pi*x)", initial_velocity=0, time=2).solve(quality="fast", quiet=True)
-    x, t = heat_grid(1, 2)
-    check(result, x, t, np.sin(np.pi * x) * np.cos(np.pi * t))
-
-
-def test_struck_string_two_tones():
-    result = Wave1D(length=2, speed=3, left=0, right=0, initial="0.5*sin(pi*x)",
-                    initial_velocity="sin(pi*x/2)", time=1).solve(quality="fast", quiet=True)
-    x, t = heat_grid(2, 1)
-    exact = 0.5 * np.sin(np.pi * x) * np.cos(3 * np.pi * t) + np.sin(np.pi * x / 2) * np.sin(1.5 * np.pi * t) / (1.5 * np.pi)
     check(result, x, t, exact)
 
 
@@ -88,11 +74,6 @@ def heat(**changes):
     return Heat1D(**{**values, **changes})
 
 
-def wave(**changes):
-    values = dict(length=1, speed=1, left=0, right=0, initial="sin(pi*x)", time=2)
-    return Wave1D(**{**values, **changes})
-
-
 @pytest.mark.parametrize("problem", [
     heat(left=1, time=20),
     heat(left="sin(2*pi*t)", time=2),
@@ -103,12 +84,12 @@ def test_harder_problems_agree_with_classical_solver(problem):
     assert problem.solve(quality="fast", quiet=True).error < 0.01
 
 
-@pytest.mark.parametrize("problem", [
-    heat(initial="1-abs(2*x-1)"),
-    wave(initial="1-abs(2*x-1)"),
-    wave(initial="sin(5*pi*x)"),
-    wave(time=10),
-], ids=["pointed profile", "plucked string", "fifth tone", "many periods"])
-def test_known_limits_are_reported_not_hidden(problem):
-    # If training improves and one of these passes, move it to the list above.
-    assert problem.solve(quality="fast", quiet=True).status == "bad"
+def test_known_limit_is_reported_not_hidden():
+    # If training improves and this passes, move it to the list above.
+    assert heat(initial="1-abs(2*x-1)").solve(quality="fast", quiet=True).status == "bad"
+
+
+def test_plate_conductivity():
+    # Twice the conductivity and twice the source give the same temperatures.
+    plate = Poisson2D(width=1, height=1, source=50, edges=20, conductivity=50).solve(quality="fast", quiet=True)
+    assert plate.at(x=0.5, y=0.5) == pytest.approx(20.07367, abs=0.001)
