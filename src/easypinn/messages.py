@@ -288,6 +288,52 @@ _TEXTS = {
     "velocity_y": {"en": "velocity y", "ru": "скорость по y"},
     "speed": {"en": "speed", "ru": "скорость"},
     "pressure": {"en": "pressure", "ru": "давление"},
+    "need_sensors": {
+        "en": 'Something is marked "?", so measured temperatures are needed: sensors="sensors.csv".',
+        "ru": 'Одно из значений отмечено "?", поэтому нужны измеренные температуры: sensors="sensors.csv".',
+    },
+    "nothing_unknown": {
+        "en": 'Sensors are given, but nothing is unknown. Write "?" for the conductivity or for the flux of one group.',
+        "ru": 'Датчики заданы, но искать нечего. Поставьте "?" вместо теплопроводности или потока тепла одной из групп.',
+    },
+    "one_unknown": {
+        "en": 'Only one value can be "?".',
+        "ru": 'Знак "?" можно поставить только у одного значения.',
+    },
+    "only_flux_unknown": {
+        "en": '{name}, line {line}: "?" works only for a flux, not for the temperature of group "{group}".',
+        "ru": '{name}, строка {line}: "?" можно поставить только у потока тепла, а не у температуры группы "{group}".',
+    },
+    "no_sensors": {"en": "{name}: there are no measurements.", "ru": "{name}: в файле нет измерений."},
+    "sensor_outside": {
+        "en": "{name}, line {line}: the sensor {place} is outside the shape.",
+        "ru": "{name}, строка {line}: датчик {place} лежит вне фигуры.",
+    },
+    "not_visible_conductivity": {
+        "en": "The conductivity cannot be found here: with temperatures alone on the outline it does not change the "
+        "answer. A known heat flux, source or flow is needed.",
+        "ru": "Здесь теплопроводность найти нельзя: когда на границе заданы только температуры, ответ от неё не зависит. "
+        "Нужен известный поток тепла, источник или течение.",
+    },
+    "not_visible": {
+        "en": "The sensors do not feel this value ({name}). Place them closer to where the heat passes.",
+        "ru": "Датчики не чувствуют это значение ({name}). Поставьте их ближе к месту, где проходит тепло.",
+    },
+    "unknown_conductivity": {"en": "thermal conductivity", "ru": "теплопроводность"},
+    "unknown_flux": {"en": "heat flux through {group}", "ru": "поток тепла через {group}"},
+    "show_unknown_flux": {"en": "flux to be found", "ru": "поток, который нужно найти"},
+    "found": {
+        "en": "Found: {name} = {value}. A classical method gives {classical}.",
+        "ru": "Найдено: {name} = {value}. Обычный метод даёт {classical}.",
+    },
+    "margin": {
+        "en": " Scatter of the sensors: about ±{margin}.",
+        "ru": " Из-за разброса датчиков возможна погрешность около ±{margin}.",
+    },
+    "few_sensors": {
+        "en": " There are too few sensors to tell how exact this is: use at least 3.",
+        "ru": " Датчиков слишком мало, чтобы оценить погрешность: нужно хотя бы 3.",
+    },
     "page_ready": {
         "en": "easypinn is open in your browser: {address}\nKeep this window open while you work. To stop, press Ctrl+C or close it.",
         "ru": "easypinn открыт в браузере: {address}\nНе закрывайте это окно, пока работаете. Чтобы остановить, нажмите Ctrl+C или закройте его.",

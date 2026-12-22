@@ -1,5 +1,6 @@
 """PoissonShape: steady state on any flat or solid shape read from CSV files."""
 
+import copy
 import math
 from pathlib import Path
 
@@ -26,12 +27,21 @@ _TYPES = {
     "outlet": "insulated", "выход": "insulated", "inlet": "value", "вход": "value",
 }
 
+_SENSOR_COLUMNS = {
+    "x": "x", "y": "y", "z": "z", "temperature": "temperature", "value": "temperature",
+    "х": "x", "у": "y", "температура": "temperature", "значение": "temperature",  # Cyrillic
+}
+
+
+SENSOR_WEIGHT = 30.0  # how much more a miss at a sensor counts than one in the equation
+
 
 class Flux:
     """Heat entering through a group of points: Flux(5). Flux(0) is an insulated wall.
 
     In formulas it is conductivity times the slope of u along the outward normal.
-    A number or a string with x, y (and z for solids).
+    A number or a string with x, y (and z for solids). Flux("?") is to be found
+    from the sensors.
     """
 
     def __init__(self, value):
@@ -60,8 +70,23 @@ def read_conditions(file):
             value = float(cell)
         except ValueError:
             value = cell  # a formula such as 20+5*x
+        if value == "?" and kind != "flux":
+            fail("only_flux_unknown", group=group, **where)
         conditions[group] = Flux(value) if kind == "flux" else value
     return conditions
+
+
+def read_sensors(file, shape):
+    """Places and temperatures from a CSV file."""
+    table = Table(file, _SENSOR_COLUMNS, (*shape.axes, "temperature"))
+    places = [[table.number(line, record, axis) for axis in shape.axes] for line, record in table.rows]
+    values = [table.number(line, record, "temperature") for line, record in table.rows]
+    if not places:
+        fail("no_sensors", name=table.name)
+    for (line, _), place in zip(table.rows, places):
+        if not shape.contains(*place):
+            fail("sensor_outside", name=table.name, line=line, place=shape.place(place))
+    return np.array(places), np.array(values)
 
 
 class PoissonShape(Problem):
@@ -77,6 +102,9 @@ class PoissonShape(Problem):
         as ("1.5*(1-y^2)", 0). It is given, not computed. Then the equation gets
         the term density * heat_capacity * velocity . grad(u).
     density, heat_capacity: of the fluid, numbers.
+    sensors: name of a CSV file with measured temperatures (x, y[, z], temperature).
+        With it one number may be unknown: write "?" for the conductivity or for the
+        flux of one group, and solve() finds it. See found, margin on the result.
     """
 
     _hints = ("hint_smoother",)
@@ -85,14 +113,16 @@ class PoissonShape(Problem):
     # How much more a miss on the outline counts than a miss inside. Training
     # starts with a third of it: a large weight at once can leave it stuck.
     _extra_settings = {"outline_weight": 30.0}
+    found = None  # the number found from the sensors
 
     def __init__(self, geometry, boundary=None, source=0, conductivity=1, velocity=None,
-                 density=1, heat_capacity=1):
+                 density=1, heat_capacity=1, sensors=None):
         self.geometry = shape = geometry if isinstance(geometry, Geometry) else Geometry(geometry)
         # Each axis is stretched to its own extent; long shapes get livelier inputs.
         self._extent = np.ptp(shape.nodes, axis=0)
         self._waviness = tuple(np.minimum(self._extent / self._extent.min(), 64.0) ** 0.5)
-        self.conductivity = number("conductivity", conductivity, positive=True)
+        self.unknown = "conductivity" if isinstance(conductivity, str) and conductivity.strip() == "?" else None
+        self.conductivity = 1.0 if self.unknown else number("conductivity", conductivity, positive=True)
         self.density = number("density", density, positive=True)
         self.heat_capacity = number("heat_capacity", heat_capacity, positive=True)
         self._source = field("source", source, shape.axes)
@@ -108,7 +138,12 @@ class PoissonShape(Problem):
                 require_finite(f"velocity {axis}", part(*_tensor(shape.nodes.T)))
         if isinstance(boundary, (str, Path)):
             boundary = read_conditions(boundary)
+        self._sensors = None if sensors is None else read_sensors(sensors, shape)
         self._collect(dict(boundary or {}))
+        if self.unknown and self._sensors is None:
+            fail("need_sensors")
+        if self._sensors is not None and not self.unknown:
+            fail("nothing_unknown")
 
         self._origin = shape.nodes.min(0)
         heating = require_finite("source", self._source(*_tensor(shape.nodes.T))) / self.conductivity
@@ -118,9 +153,97 @@ class PoissonShape(Problem):
         thickness = shape.dimensions * volume / mesh.face_sizes(shape.nodes, shape.faces).sum()
         flux = max((float(np.abs(q).max()) for _, q in self._fluxes), default=0.0)
         rise = float(heating.abs().max()) * thickness**2 / 2 + flux * shape.size
+        if self.unknown:
+            fixed = np.append(fixed, self._sensors[1])  # they tell the size of the answer better
+            rise = self._first_guess(rise, float(np.ptp(fixed)))
         self._middle = float((fixed.max() + fixed.min()) / 2)
         self._scale = max(float(np.ptp(fixed)), rise) or 1.0
         self._find_jumps()
+        if self.unknown:
+            self._unknowns = 1
+            self._extra_settings = {**self._extra_settings, "sensor_weight": SENSOR_WEIGHT}
+
+    def _first_guess(self, rise, spread):
+        """Where the search starts: the conductivity that gives a temperature rise of the measured size."""
+        spread = spread or 1.0
+        if self.unknown == "conductivity":
+            if self._velocity:
+                speed = max(float(part(*_tensor(self.geometry.nodes.T)).abs().max()) for part in self._velocity)
+                rise = max(rise, self.density * self.heat_capacity * speed * self.geometry.size * spread / 10)
+            if not rise > 0:
+                fail("not_visible_conductivity")
+            self._set_conductivity(rise / spread)
+        return spread
+
+    def _set_conductivity(self, value):
+        self._fluxes = [(faces, q * self.conductivity / value) for faces, q in self._fluxes]
+        self.conductivity = value
+
+    def _known(self, value):
+        """The same problem with a number in place of the unknown."""
+        problem = copy.copy(self)
+        if self.unknown == "conductivity":
+            problem._set_conductivity(value)
+        else:
+            problem._fluxes = [
+                (faces, np.full(len(faces), value / self.conductivity) if index == self._unknown_flux else q)
+                for index, (faces, q) in enumerate(self._fluxes)
+            ]
+        return problem
+
+    def _settle(self, network):
+        if not self.unknown:
+            return self
+        shift = float(network.unknown[0])
+        if self.unknown == "conductivity":
+            found = self.conductivity * math.exp(shift)
+        else:
+            found = shift * self.conductivity * self._scale / self.geometry.size
+        problem = self._known(found)
+        problem.found = found
+        problem.classical, problem.margin = self._classical_search(found)
+        problem._found_error = abs(found - problem.classical) / max(abs(problem.classical), 1e-300)
+        return problem
+
+    def _classical_search(self, start):
+        """The unknown by least squares over a classical solver, and how exactly the sensors fix it.
+
+        The margin is two standard deviations, from the scatter of the sensors
+        around the best answer. None with fewer than three of them.
+        """
+        places, wanted = self._sensors
+        by_inverse = self.unknown == "conductivity"  # temperatures are linear in 1/conductivity
+
+        def at_sensors(z):
+            problem = self._known(1 / z if by_inverse else z)
+            problem._refinements = 1
+            problem._reference()
+            return mesh.interpolate(*problem._finest, places)
+
+        z = 1 / start if by_inverse else start
+        unit = 1 / self.conductivity if by_inverse else self.conductivity * self._scale / self.geometry.size
+        for _ in range(8):
+            now, step = at_sensors(z), 1e-3 * max(abs(z), unit)
+            slope = (at_sensors(z + step) - now) / step
+            if np.abs(slope).max() * max(abs(z), unit) < 1e-4 * self._scale:
+                fail("not_visible", name=self.unknown_words())
+            change = float(slope @ (wanted - now) / (slope @ slope))
+            z = max(z + change, z / 5) if by_inverse else z + change
+            if abs(change) < 1e-4 * max(abs(z), 1e-3 * unit):
+                break
+        rest = wanted - now - slope * change
+        margin = None
+        if len(wanted) > 2:
+            margin = 2 * float(np.sqrt(rest @ rest / (len(wanted) - 1) / (slope @ slope)))
+            if by_inverse:
+                margin /= z**2
+        return (1 / z if by_inverse else z), margin
+
+    def unknown_words(self):
+        """What is being looked for, in words."""
+        if self.unknown == "conductivity":
+            return text("unknown_conductivity")
+        return text("unknown_flux", group=self.unknown)
 
     def check(self, save=None):
         """Print each group with its condition and draw the points, before any training."""
@@ -148,6 +271,13 @@ class PoissonShape(Problem):
                     fail("no_condition", group=name)
                 self._words[name] = text("show_file")
             elif isinstance(condition, Flux):
+                if isinstance(condition.value, str) and condition.value.strip() == "?":
+                    if self.unknown:
+                        fail("one_unknown")
+                    self.unknown = name
+                    fluxes[name] = field(name, 1, shape.axes)
+                    self._words[name] = text("show_unknown_flux")
+                    continue
                 fluxes[name] = field(name, condition.value, shape.axes)
                 insulated = condition.value == 0
                 self._words[name] = text("show_insulated" if insulated else "show_flux", value=condition.value)
@@ -163,8 +293,7 @@ class PoissonShape(Problem):
         if not self._fixed:
             fail("only_flux")
 
-        # A face lies in a group when all its corners do. A face between two
-        # groups goes to the flux group: the other side holds its own values.
+        # A face lies in a group when all its corners do.
         faces = shape.faces
         inside = {name: np.isin(faces, shape.groups[name]).sum(1) for name in shape.groups}
         self._group_faces = []
@@ -176,28 +305,44 @@ class PoissonShape(Problem):
         self._fluxes = []
         if fluxes:
             names = list(fluxes)
-            table = np.stack([inside[name] for name in names])
-            best = np.where((table.max(0) > 0) & ~held, table.argmax(0), -1)
-            # In a corner all points of a face may belong to two groups at once:
-            # it goes to the group whose other faces nearby look the same way.
-            tied = (table == table.max(0)).sum(0) > 1
-            centers = shape.nodes[faces].mean(1)
-            for face in np.flatnonzero(tied & (best >= 0)):
-                looks = []
-                for index in range(len(names)):
-                    sure = np.flatnonzero((best == index) & ~tied)
-                    if table[index, face] < table[:, face].max() or not len(sure):
-                        looks.append(-2.0)
-                        continue
-                    away = np.linalg.norm(centers[sure] - centers[face], axis=1)
-                    near = sure[np.argsort(away)[:6]]
-                    looks.append(float((shape.normals[near] @ shape.normals[face]).max()))
-                best[face] = int(np.argmax(looks))
+            best = self._owners(inside, names)
+            best[held] = -1
             for index, name in enumerate(names):
                 chosen = faces[best == index]
+                if name == self.unknown:
+                    self._unknown_flux = len(self._fluxes)
+                    if not len(chosen):
+                        fail("not_visible", name=self.unknown_words())
                 if len(chosen):
                     values = require_finite(name, fluxes[name](*_tensor(shape.nodes[chosen].mean(1).T)))
                     self._fluxes.append((chosen, values.numpy() / self.conductivity))
+
+    def _owners(self, inside, names):
+        """For each face the number of its flux group in names, or -1.
+
+        inside: how many corners of each face every group has. Points on a sharp
+        edge often belong to one group only, so counting corners is not enough: a
+        face with corners in several groups goes to the one whose own faces nearby
+        look the same way.
+        """
+        shape, faces = self.geometry, self.geometry.faces
+        everyone = names + [name for name in shape.groups if name not in names]
+        table = np.stack([inside[name] for name in everyone])
+        whole = table == faces.shape[1]
+        sure = np.where(whole.sum(0) == 1, whole.argmax(0), -1)
+        owner = sure.copy()
+        centers = shape.nodes[faces].mean(1)
+        for face in np.flatnonzero((sure < 0) & (table[: len(names)].max(0) > 0)):
+            looks = []
+            for index in np.flatnonzero(table[:, face]):
+                own = np.flatnonzero(sure == index)
+                like = -2.0
+                if len(own):
+                    away = np.linalg.norm(centers[own] - centers[face], axis=1)
+                    like = float((shape.normals[own[np.argsort(away)[:6]]] @ shape.normals[face]).max())
+                looks.append((round(like, 2), table[index, face], -index))
+            owner[face] = -max(looks)[2]
+        return np.where(owner < len(names), owner, -1)
 
     def _find_jumps(self):
         """Places on a flat outline where neighbors are held at different temperatures.
@@ -287,7 +432,7 @@ class PoissonShape(Problem):
             wanted.append(np.array([group[i] for i in lone], float))
         return np.concatenate(places), np.concatenate(wanted)
 
-    def _make_residual(self, *unit, outline_weight):
+    def _make_residual(self, *unit, outline_weight, sensor_weight=0.0):
         shape = self.geometry
         size, count = shape.size, shape.dimensions
         places = _tensor(shape.spread(*unit).T)
@@ -318,10 +463,22 @@ class PoissonShape(Problem):
             area = mesh.face_sizes(shape.nodes, faces)
             weight = _tensor(np.sqrt(area / area.mean()))
             flux = _tensor(np.concatenate([q for _, q in self._fluxes])) * size / self._scale
+            looked_for = _tensor(np.concatenate([
+                np.full(len(q), float(bool(self.unknown) and index == getattr(self, "_unknown_flux", None)))
+                for index, (_, q) in enumerate(self._fluxes)
+            ]))
+            already = torch.zeros_like(flux)
             if self._jumps:
                 sharp = self._sharp(*_tensor(shape.nodes[faces].mean(1).T))[1]
-                flux = flux - sum(slope * part for slope, part in zip(sharp, normal)) * size / self._scale
-            through = middle, normal, flux, weight
+                already = sum(slope * part for slope, part in zip(sharp, normal)) * size / self._scale
+            through = middle, normal, flux, weight, already, looked_for
+
+        measured = None
+        if self.unknown:
+            spots, wanted_there = _tensor(self._sensors[0].T), _tensor(self._sensors[1])
+            if self._jumps:
+                wanted_there = wanted_there - self._sharp(*spots)[0]
+            measured = self._to_unit(*spots), (wanted_there - self._middle) / self._scale
 
         ratio = (size / self._extent).tolist()
 
@@ -334,16 +491,25 @@ class PoissonShape(Problem):
         def residual(network, stage):
             strength = outline_weight * (1 if stage else 1 / 3)
             firsts, seconds = slopes_of(network, inside)
-            balance = sum(seconds) + load
+            heat = load
             if drift:
-                carried = sum(speed * slope for speed, slope in zip(drift, firsts))
-                balance = weight_inside * (balance - carried)
+                heat = load - sum(speed * slope for speed, slope in zip(drift, firsts))
+            # Heat brought in and carried counts less the better the material conducts.
+            share = torch.exp(-network.unknown[0]) if self.unknown == "conductivity" else 1.0
+            balance = sum(seconds) + share * heat
+            if drift:
+                balance = weight_inside * balance
             parts = [balance, strength * (network(*fixed) - wanted)]
             if through:
-                middle, normal, flux, weight = through
+                middle, normal, flux, weight, already, looked_for = through
                 firsts, _ = slopes_of(network, middle)
                 entering = sum(slope * part for slope, part in zip(firsts, normal))
-                parts.append(strength * weight * (entering - flux))
+                wanted_flux = share * flux
+                if self.unknown and self.unknown != "conductivity":
+                    wanted_flux = flux * (1 - looked_for) + network.unknown[0] * looked_for
+                parts.append(strength * weight * (entering + already - wanted_flux))
+            if measured:
+                parts.append(sensor_weight * (network(*measured[0]) - measured[1]))
             # Each part counts by its mean square, however many points it has.
             total = sum(len(part) for part in parts)
             return torch.cat([part * math.sqrt(total / len(part)) for part in parts])
@@ -393,6 +559,7 @@ class PoissonShape(Problem):
         spread = np.std(fine) or np.abs(fine).max() or 1.0
         self._reference_doubt = float(np.sqrt(np.mean(change**2)) / spread / 3)
         used = np.unique(cells)
+        self._finest = nodes, cells, fine
         return *nodes[used].T, fine[used]
 
 

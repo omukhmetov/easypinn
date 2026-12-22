@@ -185,18 +185,21 @@ def watching(watcher):
         _watcher = before
 
 
-def train(make_residual, settings, seed, waviness=(1.0, 1.0), outputs=1):
+def train(make_residual, settings, seed, waviness=(1.0, 1.0), outputs=1, unknowns=0):
     """Return a network trained by Adam first and L-BFGS after it.
 
     make_residual(*points) gives a function that says how far the equation
     is from being satisfied by a network at those points. It is told the stage:
     0 at first, 1 for the final polish. waviness is roughly how
-    many half-waves the answer has along each input.
+    many half-waves the answer has along each input. unknowns: how many numbers
+    of the equation to find along the way; they are in network.unknown, from 0.
     """
     # The user's own torch random state stays untouched.
     with torch.random.fork_rng(devices=[]):
         torch.manual_seed(seed)
         network = Network(settings, waviness, outputs)
+    if unknowns:
+        network.unknown = torch.nn.Parameter(torch.zeros(unknowns, dtype=DTYPE))
     residual = make_residual(*sample(settings.points, len(waviness), seed))
     parameters = list(network.parameters())
     done, total = 0, settings.adam_steps + settings.lbfgs_steps

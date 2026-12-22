@@ -38,8 +38,8 @@ class Page:
         assert found == status, content
         return json.loads(content)
 
-    def order(self, task, **changes):
-        example = self.post("/example", task=task)
+    def order(self, example_of, task=None, **changes):
+        example, task = self.post("/example", task=example_of), task or example_of
         rows = [{"group": group, "type": kind, "value": value}
                 for group, kinds in example["conditions"].items() for kind, value in kinds.items()]
         small = {"layers": "2", "neurons": "8", "points": "100", "adam_steps": "5", "lbfgs_steps": "10"}
@@ -128,3 +128,15 @@ def test_other_sites_cannot_use_the_server(page):
     assert page.ask("POST", "/example", {"task": "solid"}, key="wrong")[0] == 403
     assert page.ask("POST", "/example", {"task": "solid"}, host="evil.example")[0] == 403
     assert page.ask("GET", "/../app.py")[0] == 404
+
+
+def test_unknown_conductivity_on_the_page(page):
+    example, order = page.order("sensors", task="solid")
+    assert example["fields"]["conductivity"] == "?" and example["measured"]["count"] == 12
+    order |= {"sensors": example["measured"]["sensors"], "settings": {"lbfgs_steps": "500", "sensor_weight": "25"}}
+    report = page.finish(page.post("/solve", order)["job"])
+    assert report["state"] == "done", report
+    assert report["found"]["name"] == "thermal conductivity"
+    assert report["found"]["classical"] == pytest.approx(50, rel=0.05)
+    assert "needed" in page.post("/solve", order | {"sensors": None}, status=400)["problem"]
+    assert b"temperature" in page.get("/example", task="sensors", file="sensors.csv")

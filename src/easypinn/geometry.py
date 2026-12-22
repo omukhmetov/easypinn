@@ -54,7 +54,8 @@ class Geometry:
         if self.dimensions == 2 and self._normals is None:
             inside = _Loops(self.name, spots)
         else:
-            inside = _Surface(self.name, self.points, self._outline, self._normals)
+            groups = [np.searchsorted(self._outline, members) for members in self.groups.values()]
+            inside = _Surface(self.name, self.points, self._outline, self._normals, groups)
         self._make_mesh(inside)
 
     def __repr__(self):
@@ -153,7 +154,8 @@ class Geometry:
         tree = cKDTree(nodes[self._outline])
         gap = tree.query(nodes[self._outline], k=3)[0][:, 1:].mean(1)
         distance, near = tree.query(nodes)
-        chosen = np.flatnonzero((distance > 0.45 * gap[near]) | np.isin(np.arange(len(nodes)), self._outline))
+        clear = (distance > 0.45 * gap[near]) & ~inside.hugs(nodes)
+        chosen = np.flatnonzero(clear | np.isin(np.arange(len(nodes)), self._outline))
         self._delaunay = Delaunay(nodes[chosen])
         cells = chosen[self._delaunay.simplices]
         on_outline = np.append(on_outline, np.zeros(len(nodes) - len(on_outline), bool))
@@ -229,6 +231,9 @@ class _Loops:
     def clearly_outside(self, places):
         return ~self.contains(places)
 
+    def hugs(self, places):
+        return np.zeros(len(places), bool)
+
     def cells(self, nodes, cells, on_outline):
         return self.contains(nodes[cells].mean(1))
 
@@ -240,7 +245,7 @@ class _Surface:
     fitted to the neighbors, and the points inside tell which side is inner.
     """
 
-    def __init__(self, name, points, outline_points, normals):
+    def __init__(self, name, points, outline_points, normals, groups=()):
         self._spots = spots = points[outline_points]
         self._d = d = points.shape[1]
         self._tree = cKDTree(spots)
@@ -278,7 +283,36 @@ class _Surface:
             lost = np.linalg.norm(around, axis=1) < 0.3
             around[lost] = -toward[lost]
             self._normals = np.where(sharp[:, None], around, flat)
+            if d == 3:
+                own = self._by_group(groups, toward)
+                clear = np.linalg.norm(own, axis=1) > 0.3
+                self._normals[clear] = own[clear]
         self._normals = self._normals / np.linalg.norm(self._normals, axis=1)[:, None]
+
+    def _by_group(self, groups, toward):
+        """Outward direction at each point judged by neighbors of its own group only.
+
+        Groups usually meet at sharp edges, so this keeps the sides of an edge
+        apart. Rows stay zero where a group is too small or not smooth.
+        """
+        total = np.zeros_like(self._spots)
+        for members in groups:
+            if len(members) < 8:
+                continue
+            spots = self._spots[members]
+            near = cKDTree(spots).query(spots, k=7)[1]
+            offsets = spots[near] - spots[near].mean(1, keepdims=True)
+            size, axes = np.linalg.eigh(np.einsum("ipk,ipl->ikl", offsets, offsets))
+            smooth = (size[:, 0] <= 0.12 * size[:, 1]) & (size[:, 1] > 0.05 * size[:, 2])
+            flat = axes[:, :, 0]
+            flat = flat * np.where((flat * toward[members]).sum(1) > 0, -1.0, 1.0)[:, None]
+            total[members] += flat * smooth[:, None]
+        return total
+
+    def hugs(self, places):
+        """Whether each place, meant to be inside, almost lies on the surface."""
+        distance, near = self._tree.query(places)
+        return (distance < 1.5 * self._gap[near]) & (self._height(places) > -0.15 * self._gap[near])
 
     def _winding(self, places):
         """How many times the surface wraps around a place: 1 inside, 0 outside."""

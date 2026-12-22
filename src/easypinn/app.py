@@ -23,8 +23,8 @@ from urllib.parse import parse_qs, urlsplit
 from .flow import FlowShape, read_flow_conditions
 from .geometry import Geometry
 from .messages import EasyPinnError, fail, set_language, text
-from .shape import Flux, PoissonShape, read_conditions
-from .template import make_channel_template, make_flow_template, make_template
+from .shape import SENSOR_WEIGHT, Flux, PoissonShape, read_conditions, read_sensors
+from .template import make_channel_template, make_flow_template, make_sensor_template, make_template
 from .training import QUALITY, watching
 
 _LIMIT = 50  # megabytes in one request
@@ -41,6 +41,8 @@ EXAMPLES = {
         "viscosity": "0.1", "density": "1", "conductivity": "0.1", "heat_capacity": "1",
     }),
 }
+SENSOR_EXAMPLE = (make_sensor_template, {"conductivity": "?", "source": "0"})
+_TASKS = {**EXAMPLES, "sensors": SENSOR_EXAMPLE}  # "sensors" is the task "solid" with measurements
 
 
 class _Stopped(Exception):
@@ -88,6 +90,9 @@ class _Job:
             out |= {"status": result.status, "error": _plain(result.error), "seconds": self.seconds,
                     "doubt": _plain(self._problem._reference_doubt),
                     "errors": {name: _plain(error) for name, error in getattr(result, "errors", {}).items()}}
+            if getattr(result, "found", None) is not None:
+                out["found"] = {"name": result.problem.unknown_words(), "value": result.found,
+                                "classical": result.classical, "margin": result.margin}
         return out
 
 
@@ -101,6 +106,7 @@ class Workshop:
     def __init__(self, folder):
         self._folder = Path(folder)
         self._shapes = {}
+        self._sensors = {}
         self._job = None
         self._lock = threading.Lock()
         self._drawing = threading.Lock()  # matplotlib draws one picture at a time
@@ -158,18 +164,28 @@ class Workshop:
             for group, given in found.items()
         }}
 
+    def load_sensors(self, key, name, content):
+        file = self._keep(name, content)
+        _, values = read_sensors(file, self._shape(key))
+        found = secrets.token_hex(8)
+        self._sensors[found] = file
+        return {"sensors": found, "name": file.name, "count": len(values),
+                "low": float(values.min()), "high": float(values.max())}
+
     def load_example(self, task):
-        write, fields = EXAMPLES[task]
+        write, fields = _TASKS[task]
         folder = self._folder / secrets.token_hex(8)
         write(folder, quiet=True)
         out = self._describe(Geometry(folder / "points.csv"))
         out |= self.load_conditions(out["shape"], task, "conditions.csv", (folder / "conditions.csv").read_bytes())
+        if task == "sensors":
+            out["measured"] = self.load_sensors(out["shape"], "sensors.csv", (folder / "sensors.csv").read_bytes())
         return out | {"fields": fields}
 
     def example_file(self, task, name):
         folder = self._folder / secrets.token_hex(8)
-        EXAMPLES[task][0](folder, quiet=True)
-        return (folder / ("points.csv" if name == "points.csv" else "conditions.csv")).read_bytes()
+        _TASKS[task][0](folder, quiet=True)
+        return (folder / name).read_bytes()
 
     def _problem(self, order):
         shape, task, given = self._shape(order["shape"]), order["task"], order["fields"]
@@ -188,10 +204,15 @@ class Workshop:
             if order.get("heat"):
                 options |= {"conductivity": amount("conductivity"), "heat_capacity": amount("heat_capacity")}
             return FlowShape(shape, conditions, **options)
-        options = {"conductivity": amount("conductivity"), "source": _formula(given.get("source", ""))}
+        looked_for = str(given.get("conductivity", "")).strip() == "?"
+        options = {"conductivity": "?" if looked_for else amount("conductivity"), "source": _formula(given.get("source", ""))}
         if task == "carried":
             options |= {"density": amount("density"), "heat_capacity": amount("heat_capacity"),
                         "velocity": tuple(_formula(given.get(f"velocity_{axis}", "")) for axis in shape.axes)}
+        if order.get("sensors"):
+            if order["sensors"] not in self._sensors:
+                fail("page_lost")
+            options["sensors"] = self._sensors[order["sensors"]]
         return PoissonShape(shape, conditions, **options)
 
     def start(self, order):
@@ -309,7 +330,8 @@ def usual_settings():
         "carried": PoissonShape._extra_settings["outline_weight"],
         "flow": FlowShape._extra_settings["outline_weight"],
     }
-    return {"quality": {name: asdict(settings) for name, settings in QUALITY.items()}, "outline_weight": weights}
+    return {"quality": {name: asdict(settings) for name, settings in QUALITY.items()}, "outline_weight": weights,
+            "sensor_weight": SENSOR_WEIGHT}
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -370,8 +392,9 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send(workshop.report(given.get("job")))
             elif address.path == "/answer.csv":
                 self._send(workshop.answer_file(given.get("job")), "text/csv", name="answer.csv")
-            elif address.path == "/example" and given.get("task") in EXAMPLES:
-                name = "points.csv" if given.get("file") == "points.csv" else "conditions.csv"
+            elif address.path == "/example" and given.get("task") in _TASKS:
+                files = ("points.csv", "conditions.csv") + (("sensors.csv",) if given["task"] == "sensors" else ())
+                name = given.get("file") if given.get("file") in files else files[0]
                 self._send(workshop.example_file(given["task"], name), "text/csv", name=name)
             else:
                 self._send(b"", "text/plain", 404)
@@ -397,7 +420,9 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send(workshop.load_points(given.get("name", "points.csv"), body))
             elif address.path == "/conditions":
                 self._send(workshop.load_conditions(given.get("shape"), given.get("task"), given.get("name", "conditions.csv"), body))
-            elif address.path == "/example" and given.get("task") in EXAMPLES:
+            elif address.path == "/sensors":
+                self._send(workshop.load_sensors(given.get("shape"), given.get("name", "sensors.csv"), body))
+            elif address.path == "/example" and given.get("task") in _TASKS:
                 self._send(workshop.load_example(given["task"]))
             elif address.path == "/solve":
                 self._send(workshop.start(json.loads(body)))

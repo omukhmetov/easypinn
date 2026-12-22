@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from scipy.spatial import cKDTree
 
-from easypinn import EasyPinnError, Flux, Geometry, PoissonShape, make_template
+from easypinn import EasyPinnError, Flux, Geometry, PoissonShape, make_template, mesh
 from easypinn.mesh import measures
 from easypinn.result import relative_error
 from easypinn.shape import read_conditions
@@ -175,3 +175,15 @@ def test_cut_and_coordinates_of_a_solid(write, quick, tmp_path):
         result.plot(save=tmp_path / "cut.png", z=7)
     with pytest.raises(EasyPinnError, match="needs the coordinates x, y, z"):
         result.at(x=0.5, y=0.5)
+
+
+def test_flux_stays_on_its_own_side_of_an_edge(tmp_path):
+    """Points on the rim of the hole belong to the hole only; the slivers of top and bottom there do not."""
+    make_template(tmp_path)
+    boundary = {"hole": Flux(500), "left": 20, "right": 20, "front": Flux(0), "back": Flux(3),
+                "top": Flux(0), "bottom": Flux(0)}
+    problem = PoissonShape(tmp_path / "points.csv", boundary, conductivity=16)
+    nodes = problem.geometry.nodes
+    entering = sum((mesh.face_sizes(nodes, faces) * q).sum() for faces, q in problem._fluxes) * 16
+    hole = 2 * np.pi * 0.22 * 0.5
+    assert entering == pytest.approx(500 * hole + 3 * 1, rel=0.02)

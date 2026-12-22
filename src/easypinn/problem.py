@@ -29,6 +29,8 @@ class Problem:
     _extra_settings = {}  # settings of solve() that only this problem has
     _reference_doubt = 0.0  # how inexact the classical solver itself may be
     _quantity = "temperature"
+    _unknowns = 0  # numbers to find from measurements
+    _found_error = 0.0  # how far the found number is from the classical estimate
 
     def solve(self, quality="normal", seed=0, quiet=False, **network_settings):
         """Train the network, compare it with a classical solver and return the result.
@@ -44,20 +46,26 @@ class Problem:
         settings, extra = self._read_settings(quality, network_settings)
         if not quiet:
             print(text("solving", name=type(self).__name__, **asdict(settings)), flush=True)
-        network = train(partial(self._make_residual, **extra), settings, seed, self._waviness)
+        network = train(partial(self._make_residual, **extra), settings, seed, self._waviness,
+                        unknowns=self._unknowns)
+        self = self._settle(network)
 
         def function(*place):
             return self._answer(network, *place)
 
         *places, reference = self._reference()
         draft = self._result_type(self, function, 0.0)
-        error = relative_error(draft._evaluate(*places), reference)
+        error = max(relative_error(draft._evaluate(*places), reference), self._found_error)
         result = self._result_type(self, function, error)
         if not quiet:
             print(result.message())
             if self._reference_doubt > 0.01:
                 print(text("rough_reference", error=percent(self._reference_doubt)))
         return result
+
+    def _settle(self, network):
+        """The problem with the numbers that training has found put in."""
+        return self
 
     def _read_settings(self, quality, network_settings):
         extra = {}

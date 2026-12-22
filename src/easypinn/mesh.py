@@ -116,6 +116,20 @@ def _ties(cells, corners, count):
     return coo_matrix((local.ravel(), (rows, columns)), shape=(count, count)).tocsr()
 
 
+def interpolate(nodes, cells, values, places):
+    """Values at places inside the cells, linear between the nodes."""
+    size = measures(nodes, cells)
+    cells = cells[size > 1e-6 * np.median(size)]
+    system = np.concatenate([np.ones((*cells.shape, 1)), nodes[cells]], axis=2)
+    slopes = np.linalg.inv(system)
+    out = []
+    for place in places:
+        shares = np.einsum("k,tkj->tj", np.append(1.0, place), slopes)
+        best = shares.min(1).argmax()  # the cell the place is in, or just beside
+        out.append(shares[best] @ values[cells[best]])
+    return np.array(out)
+
+
 def finite_elements(nodes, cells, source, fixed, fluxes, drift=None):
     """Solve -laplacian(u) + drift . grad(u) = source with linear finite elements.
 

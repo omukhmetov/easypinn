@@ -168,7 +168,25 @@ class PlaneResult(Result):
 
 
 class ShapeResult(Result):
-    """Solution on a flat or solid shape from a CSV file."""
+    """Solution on a flat or solid shape from a CSV file.
+
+    With sensors: found is the number that was looked for, classical the same by a
+    classical method, margin its possible error (None with fewer than 3 sensors).
+    """
+
+    def __init__(self, problem, function, error):
+        super().__init__(problem, function, error)
+        self.found = problem.found
+        self.classical = problem.classical if self.found is not None else None
+        self.margin = problem.margin if self.found is not None else None
+
+    def message(self):
+        words = super().message()
+        if self.found is None:
+            return words
+        found = text("found", name=self.problem.unknown_words(), value=f"{self.found:.4g}", classical=f"{self.classical:.4g}")
+        found += text("few_sensors") if self.margin is None else text("margin", margin=f"{self.margin:.2g}")
+        return f"{found}\n{words}"
 
     def at(self, x, y, z=None):
         """Value at one point of the shape; z is needed for solid shapes."""

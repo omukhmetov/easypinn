@@ -111,6 +111,18 @@ output { display: block; min-height: 1.5em; }
     <div class="fields" id="numbers"></div>
     <p class="note" style="margin-top:12px" data-t="units"></p>
   </section>
+  <section id="measured">
+    <h2 data-t="measured"></h2>
+    <p class="note" data-t="measured_note"></p>
+    <div class="row">
+      <label class="file"><span data-t="load_sensors"></span><input type="file" id="sensors" accept=".csv,.txt"></label>
+      <button type="button" class="plain" id="drop_sensors" data-t="drop_sensors" hidden></button>
+      <button type="button" class="plain" id="sensor_example" data-t="sensor_example"></button>
+    </div>
+    <p id="sensor_words" role="status"></p>
+    <p class="note"><span data-t="samples"></span> <a id="sample_sensors" download="sensors.csv">sensors.csv</a></p>
+    <p class="problem" id="sensors_problem" role="alert"></p>
+  </section>
   <section>
     <details id="more">
       <summary data-t="more"></summary>
@@ -136,6 +148,7 @@ output { display: block; min-height: 1.5em; }
   </div>
   <div id="outcome" hidden>
     <p class="verdict" id="verdict" role="status"></p>
+    <p id="found_words" style="font-size:18px"></p>
     <p id="verdict_words"></p>
   </div>
   <div id="view" class="tools" hidden>
@@ -172,6 +185,11 @@ const WORDS = {
     speed_x: "Скорость по x", speed_y: "Скорость по y", speed_z: "Скорость по z",
     u_conductivity: "Вт/(м·К)", u_source: "Вт/м³", u_density: "кг/м³", u_heat_capacity: "Дж/(кг·К)", u_viscosity: "Па·с", u_speed: "м/с",
     units: "Единицы указаны для координат в метрах. Можно взять другую систему, но одну для всех чисел.",
+    measured: "Датчики, если что-то неизвестно", measured_note: "Программа может найти теплопроводность или поток тепла по измеренным температурам. Поставьте знак ? вместо неизвестного числа и загрузите CSV со столбцами x, y, temperature (и z для объёмной формы).",
+    load_sensors: "Загрузить sensors.csv", drop_sensors: "Убрать датчики", sensor_example: "Открыть пример с датчиками", sensor_words: s => `${s.name}: измерений ${s.count}, от ${short(s.low)} до ${short(s.high)}.`,
+    need_sensors: "Знак ? означает, что число неизвестно. Загрузите sensors.csv с измеренными температурами.", need_unknown: "Датчики загружены, но искать нечего. Поставьте знак ? вместо теплопроводности или потока тепла либо уберите датчики.",
+    found: f => `Найдено: ${f.name} ${short(f.value)}`, found_more: f => `Обычный метод даёт ${short(f.classical)}. ` + (f.margin == null ? "Чтобы оценить погрешность, нужно хотя бы 3 датчика." : `Из-за разброса датчиков возможна погрешность около ±${short(+f.margin.toPrecision(2))}.`),
+    sensor_weight: "Вес датчиков",
     more: "Дополнительно: нейросеть", more_note: "Пустое поле означает обычное значение, оно видно серым.",
     quality: "Точность", fast: "быстро, для пробы", normal: "обычная", high: "высокая, в несколько раз дольше",
     network: "Нейросеть", flow_network: "Нейросеть для течения (и для температуры, если ниже пусто)", second_network: "Отдельно для температуры", second_note: "Заполните, если второй сети нужны другие настройки.",
@@ -211,6 +229,11 @@ const WORDS = {
     speed_x: "Speed along x", speed_y: "Speed along y", speed_z: "Speed along z",
     u_conductivity: "W/(m·K)", u_source: "W/m³", u_density: "kg/m³", u_heat_capacity: "J/(kg·K)", u_viscosity: "Pa·s", u_speed: "m/s",
     units: "Units are for coordinates in meters. Another system works too if all numbers use it.",
+    measured: "Sensors, if something is unknown", measured_note: "The conductivity or a heat flux can be found from measured temperatures. Write ? for the unknown number and load a CSV file with columns x, y, temperature (and z for a 3D shape).",
+    load_sensors: "Load sensors.csv", drop_sensors: "Remove the sensors", sensor_example: "Open an example with sensors", sensor_words: s => `${s.name}: ${s.count} measurements, from ${short(s.low)} to ${short(s.high)}.`,
+    need_sensors: "The sign ? means the number is unknown. Load sensors.csv with measured temperatures.", need_unknown: "Sensors are loaded, but nothing is unknown. Write ? for the conductivity or a heat flux, or remove the sensors.",
+    found: f => `Found: ${f.name} ${short(f.value)}`, found_more: f => `A classical method gives ${short(f.classical)}. ` + (f.margin == null ? "At least 3 sensors are needed to tell how exact this is." : `The scatter of the sensors allows an error of about ±${short(+f.margin.toPrecision(2))}.`),
+    sensor_weight: "Weight of the sensors",
     more: "Advanced: neural network", more_note: "An empty field means the usual value, shown in gray.",
     quality: "Accuracy", fast: "quick, to try things out", normal: "usual", high: "high, several times longer",
     network: "Neural network", flow_network: "Network for the flow (and for the temperature, if left empty below)", second_network: "For the temperature only", second_note: "Fill in if the second network needs other settings.",
@@ -241,7 +264,7 @@ const NETWORK = ["layers", "neurons", "points", "adam_steps", "lbfgs_steps", "le
 const MOTION = ["wall", "speed", "outlet", "velocity_x", "velocity_y"], HEAT = ["temperature", "flux", "insulated"];
 const SILENT = ["wall", "outlet", "insulated", "in_file", ""];
 let language = (localStorage.getItem("easypinn-language") || (navigator.language.startsWith("ru") ? "ru" : "en"));
-let task = "solid", shape = null, job = null, answered = null, asked = null, picture = 0;
+let task = "solid", shape = null, sensors = null, job = null, answered = null, asked = null, picture = 0;
 const typed = {}, chosen = {}, net = {}, heatNet = {};  // what the user entered, kept when the page is redrawn
 const T = (key, ...values) => { const word = WORDS[language][key]; return typeof word == "function" ? word(...values) : word; };
 
@@ -274,6 +297,9 @@ function drawWords() {
 function drawTask() {
   $("sample_points").href = address("/example", { task, file: "points.csv" });
   $("sample_conditions").href = address("/example", { task, file: "conditions.csv" });
+  $("sample_sensors").href = address("/example", { task: "sensors", file: "sensors.csv" });
+  $("measured").hidden = task == "flow";
+  $("sensor_words").textContent = sensors ? T("sensor_words", sensors) : ""; $("drop_sensors").hidden = !sensors;
   $("numbers_title").textContent = T("numbers_" + task);
   $("heat_line").hidden = task != "flow";
   const warm = task != "flow" || $("heat").checked;
@@ -297,10 +323,10 @@ function drawNetwork() {
     const words = el("span", { textContent: T(name) });
     if (name == "activation") return el("label", {}, words, el("select", { onchange() { store[name] = this.value; touched(); } },
       option("", `${T("as_usual")} (${usual.activation})`, !store[name]), ...["tanh", "sin", "swish"].map(a => option(a, a, store[name] == a))));
-    const before = name == "outline_weight" ? START.usual.outline_weight[weights] : name == "seed" ? 0 : usual[name];
+    const before = name == "outline_weight" ? START.usual.outline_weight[weights] : name == "sensor_weight" ? START.usual.sensor_weight : name == "seed" ? 0 : usual[name];
     return el("label", {}, words, el("input", { type: "text", inputMode: "decimal", placeholder: before, value: store[name] || "", oninput() { store[name] = this.value; touched(); } }));
   }));
-  fill($("network"), net, task, [...NETWORK, "seed"]);
+  fill($("network"), net, task, [...NETWORK, ...(sensors && task != "flow" ? ["sensor_weight"] : []), "seed"]);
   fill($("heat_network"), heatNet, "carried", NETWORK);
   // What is typed for the first network is the usual value for the second one.
   const inherit = () => [...$("heat_network").querySelectorAll("input")].forEach((box, i) => {
@@ -356,7 +382,7 @@ function takeConditions(found) {
   if (task == "flow") $("heat").checked = Object.values(found).some(given => HEAT.some(name => name in given));
 }
 function takeShape(found) {
-  shape = found; answered = null; job = null;
+  shape = found; sensors = null; answered = null; job = null;
   for (const name of Object.keys(chosen)) delete chosen[name];
   $("outcome").hidden = $("after").hidden = $("view").hidden = true;
   $("result_problem").textContent = $("problem").textContent = $("conditions_problem").textContent = "";
@@ -398,7 +424,8 @@ function drawOutcome() {
   const r = answered.report;
   $("outcome").hidden = $("after").hidden = false;
   $("verdict").textContent = T(r.status); $("verdict").className = "verdict " + r.status;
-  const words = [T("w_" + r.status, percent(r.error))], parts = Object.entries(r.errors);
+  $("found_words").textContent = r.found ? T("found", r.found) : "";
+  const words = [...(r.found ? [T("found_more", r.found)] : []), T("w_" + r.status, percent(r.error))], parts = Object.entries(r.errors);
   if (parts.length) words.push(T("parts") + " " + parts.map(([name, e]) => `${T("a_" + name)} ${percent(e)}`).join(", ") + ".");
   if (answered.reynolds) words.push(T("reynolds", short(+answered.reynolds.toPrecision(3))));
   if (r.doubt > 0.01) words.push(T("doubt", percent(r.doubt)));
@@ -429,6 +456,19 @@ $("example").onclick = async () => {
   $("points_problem").textContent = "";
   try { const found = await send("/example", { task }); takeShape(found); typed[task] = { ...found.fields }; takeConditions(found.conditions); drawTask(); }
   catch (error) { $("points_problem").textContent = error.message; }
+};
+$("sensors").onchange = async event => {
+  const file = event.target.files[0]; event.target.value = "";
+  if (!file) return;
+  $("sensors_problem").textContent = "";
+  try { if (!shape) throw new Error(T("need_shape")); sensors = await send("/sensors", { shape: shape.shape, name: file.name }, file); touched(); drawTask(); }
+  catch (error) { $("sensors_problem").textContent = error.message; }
+};
+$("drop_sensors").onclick = () => { sensors = null; touched(); drawTask(); };
+$("sensor_example").onclick = async () => {
+  $("sensors_problem").textContent = "";
+  try { const found = await send("/example", { task: "sensors" }); task = "solid"; takeShape(found); sensors = found.measured; typed.solid = { ...found.fields }; takeConditions(found.conditions); drawWords(); }
+  catch (error) { $("sensors_problem").textContent = error.message; }
 };
 $("save_conditions").onclick = () => {
   try {
@@ -468,8 +508,11 @@ $("form").onsubmit = async event => {
     const empty = [...$("numbers").querySelectorAll("input"), ...$("rows").querySelectorAll("input:not([hidden])")].filter(box => !box.value.trim());
     empty.forEach(box => box.classList.add("wrong"));
     if (empty.length) { empty[0].focus(); throw new Error(T("need_fields")); }
-    const { seed, ...settings } = net, warm = task == "flow" && $("heat").checked;
-    const order = { shape: shape.shape, task, fields: typed[task], conditions: rows, heat: warm, quality: $("quality").value, seed, settings, heat_settings: heatNet };
+    const unknown = task != "flow" && (typed[task].conductivity.trim() == "?" || rows.some(row => row.value == "?"));
+    if (unknown && !sensors) throw new Error(T("need_sensors"));
+    if (sensors && task != "flow" && !unknown) throw new Error(T("need_unknown"));
+    const { seed, sensor_weight, ...settings } = net, warm = task == "flow" && $("heat").checked;
+    const order = { shape: shape.shape, task, fields: typed[task], conditions: rows, heat: warm, quality: $("quality").value, seed, sensors: unknown ? sensors.sensors : null, settings: unknown ? { ...settings, sensor_weight } : settings, heat_settings: heatNet };
     asked = { shape, task, heat: warm };
     busy(true);
     const begun = await send("/solve", {}, JSON.stringify(order));
@@ -478,7 +521,7 @@ $("form").onsubmit = async event => {
   } catch (error) { busy(false); $("problem").textContent = error.message; }
 };
 function busy(on) {
-  $("go").disabled = $("points").disabled = $("example").disabled = on; $("working").hidden = !on;
+  $("go").disabled = $("points").disabled = $("example").disabled = $("sensor_example").disabled = on; $("working").hidden = !on;
   $("stop").disabled = false;
   if (on) {
     answered = null; $("told").textContent = $("result_problem").textContent = ""; $("filled").style.clipPath = ""; $("working_words").textContent = T("working", 1, asked.heat ? 2 : 1, 0);

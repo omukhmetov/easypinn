@@ -1,4 +1,4 @@
-"""Pairs of CSV files to start from: a block or plate with a hole, and channels."""
+"""Pairs of CSV files to start from: a block or plate with a hole, channels, and measurements."""
 
 import csv
 from pathlib import Path
@@ -96,6 +96,34 @@ def make_flow_template(folder=".", quiet=False):
         print(text("template", points=points, conditions=conditions))
 
 
+def make_sensor_template(folder=".", quiet=False):
+    """Write points.csv, conditions.csv and sensors.csv: find the conductivity of a plate.
+
+    A known flux enters through the hole. The twelve temperatures were computed for a
+    conductivity of 50 and shifted at random by about half a degree, as sensors would.
+    """
+    from . import mesh
+    from .shape import PoissonShape
+
+    sensors = Path(folder) / "sensors.csv"
+    if sensors.exists():
+        fail("exists", name=sensors)
+    make_template(folder, dimensions=2, quiet=True)
+    points, conditions = Path(folder) / "points.csv", Path(folder) / "conditions.csv"
+    lines = [("hole", "flux", 5000)] + _CONDITIONS[1:]
+    _write(conditions, ["group", "type", "value"], lines)
+    problem = PoissonShape(points, conditions, conductivity=50)
+    problem._reference()
+    random = np.random.default_rng(0)
+    shape = problem.geometry
+    inside = np.setdiff1d(np.arange(len(shape.points)), shape._outline)
+    places = shape.points[np.sort(random.choice(inside, 12, replace=False))]
+    values = mesh.interpolate(*problem._finest, places) + random.normal(0, 0.5, len(places))
+    _write(sensors, ["x", "y", "temperature"], [(f"{x:.5g}", f"{y:.5g}", f"{t:.1f}") for (x, y), t in zip(places, values)])
+    if not quiet:
+        print(text("template", points=points, conditions=f"{conditions}, {sensors}"))
+
+
 def _new_files(folder):
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
@@ -125,7 +153,7 @@ def _grid(step):
 def _inside(rows, dimensions, gap, count):
     size = np.array([_WIDTH, _DEPTH, _HEIGHT])[:dimensions]
     places = qmc.Sobol(dimensions, scramble=True, seed=0).random(4096) * size
-    far = np.hypot(*(places[:, :2] - _CENTER).T) > _RADIUS
+    far = np.hypot(*(places[:, :2] - _CENTER).T) > _RADIUS + 0.3 * gap
     clear = cKDTree(np.array([row[:-1] for row in rows], float)).query(places)[0] > gap
     return [(*place, "") for place in places[far & clear][:count]]
 
