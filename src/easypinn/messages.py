@@ -32,9 +32,9 @@ _TEXTS = {
     },
     "or": {"en": " or ", "ru": " или "},
     "solving": {
-        "en": "Solving {name}. Network: {layers} layers of {neurons} neurons, {points} points, "
+        "en": "Solving {name}. Network: {layers} layers of {neurons} neurons ({activation}), {points} points, "
         "Adam {adam_steps} steps, L-BFGS {lbfgs_steps} steps...",
-        "ru": "Решаю {name}. Сеть: слоёв {layers} по {neurons} нейронов, точек {points}, "
+        "ru": "Решаю {name}. Сеть: слоёв {layers} по {neurons} нейронов ({activation}), точек {points}, "
         "шагов Adam {adam_steps}, шагов L-BFGS {lbfgs_steps}...",
     },
     "unknown_setting": {
@@ -44,6 +44,10 @@ _TEXTS = {
     "whole_number": {
         "en": "{name} must be a whole number, at least {least}; you passed {value}.",
         "ru": "{name}: нужно целое число не меньше {least}, вы передали {value}.",
+    },
+    "activation": {
+        "en": "Unknown activation {value}. You can use: {known}.",
+        "ru": "Незнакомая функция активации {value}. Можно: {known}.",
     },
     "no_steps": {
         "en": "adam_steps and lbfgs_steps cannot both be 0: the network would not be trained.",
@@ -160,8 +164,8 @@ _TEXTS = {
     },
     "cut_title": {"en": "Cut at {axis} = {value}", "ru": "Разрез {axis} = {value}"},
     "bad_type": {
-        "en": '{name}, line {line}: unknown type "{cell}". Use temperature, flux or insulated.',
-        "ru": '{name}, строка {line}: незнакомый тип "{cell}". Можно temperature, flux или insulated.',
+        "en": '{name}, line {line}: unknown type "{cell}". Use temperature, flux, insulated, inlet or outlet.',
+        "ru": '{name}, строка {line}: незнакомый тип "{cell}". Можно temperature, flux, insulated, inlet или outlet.',
     },
     "no_value": {
         "en": '{name}, line {line}: group "{group}" has no value.',
@@ -184,6 +188,11 @@ _TEXTS = {
         "en": "{name} already exists; it was not changed. Choose another folder.",
         "ru": "Файл {name} уже есть, я его не тронул. Выберите другую папку.",
     },
+    "velocity": {
+        "en": 'velocity needs {count} parts, one for each of {axes}, for example velocity=("1-y^2", 0).',
+        "ru": 'velocity: нужно частей {count}, по одной для {axes}, например velocity=("1-y^2", 0).',
+    },
+    "hint_flow": {"en": "a slower flow", "ru": "более медленный поток"},
     "dimensions": {
         "en": "dimensions must be 2 or 3, you passed {value}.",
         "ru": "dimensions: можно 2 или 3, вы передали {value}.",

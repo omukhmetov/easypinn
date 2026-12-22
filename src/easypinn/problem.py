@@ -1,9 +1,11 @@
 """The steps every problem goes through in solve()."""
 
 from dataclasses import asdict, fields
+from functools import partial
 
 import torch
 
+from .inputs import number
 from .messages import fail, text
 from .result import percent, relative_error
 from .training import Settings, derivatives, settings_for, train
@@ -24,6 +26,7 @@ class Problem:
 
     _hints = ()
     _waviness = (1.0, 1.0)
+    _extra_settings = {}  # settings of solve() that only this problem has
     _reference_doubt = 0.0  # how inexact the classical solver itself may be
     _quantity = "temperature"
 
@@ -34,16 +37,21 @@ class Problem:
 
         Anything about the network can be set by hand; the rest comes from quality:
         layers, neurons (in each layer), points (where the equation is checked),
-        adam_steps, lbfgs_steps (0 switches that optimizer off), learning_rate.
+        adam_steps, lbfgs_steps (0 switches that optimizer off), learning_rate,
+        activation ("tanh", "sin" or "swish"). For shapes from CSV also
+        outline_weight: how much more the conditions count than the equation.
         """
-        known = [item.name for item in fields(Settings)]
+        extra = {}
+        for name, usual in self._extra_settings.items():
+            extra[name] = number(name, network_settings.pop(name, usual), positive=True)
+        known = [item.name for item in fields(Settings)] + list(extra)
         for name in network_settings:
             if name not in known:
                 fail("unknown_setting", name=name, known=", ".join(known))
         settings = settings_for(quality, network_settings)
         if not quiet:
             print(text("solving", name=type(self).__name__, **asdict(settings)), flush=True)
-        network = train(self._make_residual, settings, seed, self._waviness)
+        network = train(partial(self._make_residual, **extra), settings, seed, self._waviness)
 
         def function(*place):
             return self._answer(network, *place)

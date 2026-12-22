@@ -10,7 +10,7 @@ import torch
 
 import easypinn
 from easypinn import EasyPinnError, Heat1D, Poisson2D
-from easypinn.training import QUALITY, Settings
+from easypinn.training import ACTIVATIONS, QUALITY, Settings
 
 
 @pytest.fixture(autouse=True)
@@ -39,6 +39,8 @@ def heat(**changes):
     (lambda: heat().solve(neuron=5), "Unknown setting neuron. You can set: layers, neurons"),
     (lambda: heat().solve(layers=0), "layers must be a whole number, at least 1"),
     (lambda: heat().solve(points=10.5), "points must be a whole number"),
+    (lambda: heat().solve(activation="relu"), "You can use: tanh, sin, swish"),
+    (lambda: heat().solve(outline_weight=5), "Unknown setting outline_weight"),
     (lambda: heat().solve(learning_rate=0), "learning_rate must be greater than zero"),
     (lambda: heat().solve(adam_steps=0, lbfgs_steps=0), "cannot both be 0"),
     (lambda: Poisson2D(width=1, height=1, source=1, edges=0, conductivity=0), "conductivity must be greater"),
@@ -100,5 +102,14 @@ def test_constant_problem():
 
 
 def test_network_can_be_set_by_hand(capsys):
-    heat().solve(quality="fast", layers=2, neurons=11, points=50, adam_steps=3, lbfgs_steps=0, learning_rate=0.01)
-    assert "2 layers of 11 neurons, 50 points, Adam 3 steps, L-BFGS 0 steps" in capsys.readouterr().out
+    heat().solve(quality="fast", layers=2, neurons=11, points=50, adam_steps=3, lbfgs_steps=0, learning_rate=0.01, activation="sin")
+    assert "2 layers of 11 neurons (sin), 50 points, Adam 3 steps, L-BFGS 0 steps" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("name", ACTIVATIONS)
+def test_activation_derivatives(name):
+    h = torch.linspace(-3, 3, 41, dtype=torch.float64, requires_grad=True)
+    value, slope, bend = ACTIVATIONS[name](h)
+    first = torch.autograd.grad(value.sum(), h, create_graph=True)[0]
+    second = torch.autograd.grad(first.sum(), h)[0]
+    assert torch.allclose(first, slope) and torch.allclose(second, bend)

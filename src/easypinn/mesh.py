@@ -9,7 +9,7 @@ from itertools import combinations
 
 import numpy as np
 from scipy.sparse import coo_matrix, diags
-from scipy.sparse.linalg import cg, spsolve
+from scipy.sparse.linalg import LinearOperator, cg, gmres, spilu, spsolve
 
 
 def measures(nodes, cells):
@@ -106,10 +106,11 @@ def _ties(cells, corners, count):
     return coo_matrix((local.ravel(), (rows, columns)), shape=(count, count)).tocsr()
 
 
-def finite_elements(nodes, cells, source, fixed, fluxes):
-    """Solve -laplacian(u) = source with linear finite elements.
+def finite_elements(nodes, cells, source, fixed, fluxes, drift=None):
+    """Solve -laplacian(u) + drift . grad(u) = source with linear finite elements.
 
     source: function of places. fixed: {node: value}. fluxes: [(faces, values)].
+    drift: function of places giving a vector at each, for heat carried by a flow.
     """
     corners = nodes[cells]
     size = measures(nodes, cells)
@@ -120,13 +121,24 @@ def finite_elements(nodes, cells, source, fixed, fluxes):
     system = np.concatenate([np.ones((len(cells), count, 1)), corners], axis=2)
     slopes = np.linalg.inv(system)[:, 1:, :]  # how each hat function changes in space
     local = np.einsum("tki,tkj->tij", slopes, slopes) * size[:, None, None]
+    heat = source(corners.mean(1))
+    push = (heat * size / count)[:, None] * np.ones(count)
+    if drift is not None:
+        # Streamline upwinding (SUPG) keeps a fast flow free of false ripples.
+        speed = drift(corners.mean(1))
+        along = np.einsum("tk,tki->ti", speed, slopes)
+        reach = 2 / np.maximum(np.abs(along).sum(1), 1e-300)  # crossing time of the cell
+        half = np.minimum((speed**2).sum(1) * reach / 4, 1e6)
+        delay = reach / 2 * np.where(half > 1e-3, 1 / np.tanh(np.maximum(half, 1e-3)) - 1 / np.maximum(half, 1e-3), half / 3)
+        local += (along[:, None, :] / count + delay[:, None, None] * along[:, :, None] * along[:, None, :]) * size[:, None, None]
+        push = push + (delay * heat * size)[:, None] * along
     rows, columns = np.repeat(cells, count, axis=1).ravel(), np.tile(cells, count).ravel()
     matrix = coo_matrix((local.ravel(), (rows, columns)), shape=(len(nodes),) * 2).tocsr()
     if len(flat_cells):
         matrix = matrix + _ties(flat_cells, flat_corners, len(nodes))
 
     load = np.zeros(len(nodes))
-    np.add.at(load, cells, (source(corners.mean(1)) * size / count)[:, None])
+    np.add.at(load, cells, push)
     for faces, values in fluxes:
         np.add.at(load, faces, (values * face_sizes(nodes, faces) / faces.shape[1])[:, None])
 
@@ -138,6 +150,9 @@ def finite_elements(nodes, cells, source, fixed, fluxes):
         inner, right = matrix[free][:, free], (load - matrix @ u)[free]
         if nodes.shape[1] == 2:
             u[free] = spsolve(inner.tocsc(), right)
+        elif drift is not None:
+            helper = spilu(inner.tocsc(), drop_tol=1e-3, fill_factor=8)
+            u[free], _ = gmres(inner, right, rtol=1e-8, maxiter=200, M=LinearOperator(inner.shape, helper.solve))
         else:
             u[free], _ = cg(inner, right, rtol=1e-8, maxiter=5000, M=diags(1 / inner.diagonal()))
     return u

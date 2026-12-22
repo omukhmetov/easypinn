@@ -1,4 +1,4 @@
-"""make_template: a pair of CSV files to start from."""
+"""Pairs of CSV files to start from: a block or plate with a hole, and a channel."""
 
 import csv
 from pathlib import Path
@@ -25,13 +25,7 @@ def make_template(folder=".", dimensions=3):
     """
     if dimensions not in (2, 3):
         fail("dimensions", value=repr(dimensions))
-    folder = Path(folder)
-    folder.mkdir(parents=True, exist_ok=True)
-    points, conditions = folder / "points.csv", folder / "conditions.csv"
-    for file in (points, conditions):
-        if file.exists():
-            fail("exists", name=file)
-
+    points, conditions = _new_files(folder)
     step = 0.05 if dimensions == 2 else 1 / 12
     rows = _flat_outline(step)
     if dimensions == 3:
@@ -49,6 +43,35 @@ def make_template(folder=".", dimensions=3):
         lines += [("bottom", "insulated", ""), ("top", "insulated", "")]
     _write(conditions, ["group", "type", "value"], lines)
     print(text("template", points=points, conditions=conditions))
+
+
+def make_channel_template(folder="."):
+    """Write points.csv and conditions.csv: a flat channel 4 x 1 with hot walls.
+
+    Fluid enters at 20 on the left, from y=-0.5 to y=0.5, and leaves on the right.
+    """
+    points, conditions = _new_files(folder)
+    step, length = 0.1, 4.0
+    across, along = np.linspace(-0.5, 0.5, 11), np.linspace(0, length, 41)[1:-1]
+    rows = [(x, y, name) for x, name in ((0.0, "inlet"), (length, "outlet")) for y in across]
+    rows += [(x, y, "walls") for y in (-0.5, 0.5) for x in along]
+    places = qmc.Sobol(2, scramble=True, seed=0).random(1024) * [length, 1] - [0, 0.5]
+    clear = cKDTree(np.array([row[:-1] for row in rows])).query(places)[0] > 0.5 * step
+    rows += [(*place, "") for place in places[clear]]
+    _write(points, ["x", "y", "group"], [(f"{x:.5g}", f"{y:.5g}", name) for x, y, name in rows])
+    _write(conditions, ["group", "type", "value"],
+           [("inlet", "inlet", 20), ("walls", "temperature", 100), ("outlet", "outlet", "")])
+    print(text("template", points=points, conditions=conditions))
+
+
+def _new_files(folder):
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    files = folder / "points.csv", folder / "conditions.csv"
+    for file in files:
+        if file.exists():
+            fail("exists", name=file)
+    return files
 
 
 def _flat_outline(step):

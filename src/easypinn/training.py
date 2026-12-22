@@ -1,6 +1,6 @@
 """The neural network and its training. Users never need to touch this file.
 
-This is a classical PINN: a multilayer tanh network whose weights are all
+This is a classical PINN: a multilayer network whose weights are all
 trained by gradient descent to make the equation hold at many random points.
 """
 
@@ -15,6 +15,27 @@ from .inputs import number as check_number
 from .messages import fail
 
 
+def _tanh(h):
+    value = torch.tanh(h)
+    slope = 1 - value**2
+    return value, slope, -2 * value * slope
+
+
+def _sin(h):
+    value = torch.sin(h)
+    return value, torch.cos(h), -value
+
+
+def _swish(h):
+    gate = torch.sigmoid(h)
+    change = gate * (1 - gate)
+    return h * gate, gate + h * change, change * (2 + h * (1 - 2 * gate))
+
+
+# Each gives the value and its first and second derivatives.
+ACTIVATIONS = {"tanh": _tanh, "sin": _sin, "swish": _swish}
+
+
 @dataclass(frozen=True)
 class Settings:
     layers: int
@@ -23,6 +44,7 @@ class Settings:
     adam_steps: int
     lbfgs_steps: int
     learning_rate: float = 5e-3
+    activation: str = "tanh"
 
 
 QUALITY = {
@@ -40,6 +62,10 @@ def settings_for(quality, manual):
         if name == "learning_rate":
             check_number(name, value, positive=True)
             continue
+        if name == "activation":
+            if value not in ACTIVATIONS:
+                fail("activation", value=repr(value), known=", ".join(ACTIVATIONS))
+            continue
         least = 0 if name in ("adam_steps", "lbfgs_steps") else 1
         if isinstance(value, bool) or not isinstance(value, numbers.Integral) or value < least:
             fail("whole_number", name=name, least=least, value=repr(value))
@@ -50,10 +76,11 @@ def settings_for(quality, manual):
 
 
 class Network(torch.nn.Module):
-    """A multilayer tanh network. Inputs run from 0 to 1, there is one output."""
+    """A multilayer network. Inputs run from 0 to 1, there is one output."""
 
     def __init__(self, settings, waviness=(1.0, 1.0)):
         super().__init__()
+        self.activation = ACTIVATIONS[settings.activation]
         # Stretching a wavy input makes fast oscillations as easy as slow ones.
         self.register_buffer("stretch", torch.tensor(waviness, dtype=DTYPE))
         sizes = [len(waviness)] + [settings.neurons] * settings.layers + [1]
@@ -69,7 +96,7 @@ class Network(torch.nn.Module):
     def forward(self, *inputs):
         h = (2 * torch.stack(inputs, dim=1) - 1) * self.stretch
         for layer in self.layers[:-1]:
-            h = torch.tanh(layer(h))
+            h = self.activation(layer(h))[0]
         return self.layers[-1](h)[:, 0]
 
     def with_derivatives(self, *inputs):
@@ -85,9 +112,8 @@ class Network(torch.nn.Module):
         for number, layer in enumerate(self.layers):
             h, firsts, seconds = layer(h), firsts @ layer.weight.T, seconds @ layer.weight.T
             if number < len(self.layers) - 1:
-                h = torch.tanh(h)
-                slope = 1 - h**2
-                seconds = -2 * h * slope * firsts**2 + slope * seconds
+                h, slope, bend = self.activation(h)
+                seconds = bend * firsts**2 + slope * seconds
                 firsts = slope * firsts
         return [h[:, 0], *firsts[..., 0], *seconds[..., 0]]
 
