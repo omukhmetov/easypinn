@@ -3,7 +3,7 @@
 import torch
 
 from .messages import text
-from .result import relative_error
+from .result import percent, relative_error
 from .training import derivatives, settings_for, train
 
 
@@ -22,6 +22,7 @@ class Problem:
 
     _hints = ()
     _waviness = (1.0, 1.0)
+    _reference_doubt = 0.0  # how inexact the classical solver itself may be
     _quantity = "value"
 
     def solve(self, quality="normal", seed=0, quiet=False):
@@ -35,8 +36,7 @@ class Problem:
         network = train(self._make_residual, settings, seed, self._waviness)
 
         def function(first, second):
-            p, q = self._to_unit(first, second)
-            return self._known(p, q) + self._factor(p, q) * network(*self._network_inputs(p, q))
+            return self._answer(network, first, second)
 
         first, second, reference = self._reference()
         draft = self._result_type(self, function, 0.0)
@@ -44,7 +44,13 @@ class Problem:
         result = self._result_type(self, function, error)
         if not quiet:
             print(result.message())
+            if self._reference_doubt > 0.01:
+                print(text("rough_reference", error=percent(self._reference_doubt)))
         return result
+
+    def _answer(self, network, first, second):
+        p, q = self._to_unit(first, second)
+        return self._known(p, q) + self._factor(p, q) * network(*self._network_inputs(p, q))
 
     def _make_residual(self, a, b):
         p, q = self._points(a, b)

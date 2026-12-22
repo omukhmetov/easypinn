@@ -76,6 +76,67 @@ _TEXTS = {
         "en": "{name}={value} is outside the problem: it must be between 0 and {limit}.",
         "ru": "{name}={value} вне области задачи: нужно от 0 до {limit}.",
     },
+    "outside_shape": {
+        "en": "The point x={x}, y={y} is outside the shape.",
+        "ru": "Точка x={x}, y={y} лежит вне фигуры.",
+    },
+    "geometry": {
+        "en": "{name}: {inside} points inside, outline groups: {groups}",
+        "ru": "{name}: точек внутри {inside}, группы на границе: {groups}",
+    },
+    "no_file": {"en": "File not found: {name}.", "ru": "Файл не найден: {name}."},
+    "no_columns": {
+        "en": "{name}: the first line must name the columns x, y and group. Found: {found}.",
+        "ru": "{name}: в первой строке должны быть названия столбцов x, y и group. Найдено: {found}.",
+    },
+    "bad_cell": {
+        "en": '{name}, line {line}, column {column}: "{cell}" is not a number.',
+        "ru": '{name}, строка {line}, столбец {column}: "{cell}" не число.',
+    },
+    "no_groups": {
+        "en": "{name}: the group column is empty. Give outline points a group name; leave it empty only for points inside.",
+        "ru": "{name}: столбец group пустой. Точкам на границе нужно имя группы, пустым его оставляют только у точек внутри.",
+    },
+    "few_outline": {
+        "en": "{name}: only {count} points. At least 8 points on the outline are needed.",
+        "ru": "{name}: точек всего {count}. На границе нужно хотя бы 8.",
+    },
+    "flat_cloud": {
+        "en": "{name}: the points do not enclose any area.",
+        "ru": "{name}: точки не ограничивают никакую площадь.",
+    },
+    "open_outline": {
+        "en": "{name}: the outline does not close near x={x}, y={y}. Add points there: "
+        "neighbors on the outline must be closer to each other than to the opposite edge. "
+        "Points inside the shape must have an empty group.",
+        "ru": "{name}: граница не замыкается около x={x}, y={y}. Добавьте там точек: "
+        "соседние точки границы должны быть ближе друг к другу, чем к противоположному краю. "
+        "У точек внутри фигуры столбец group должен быть пустым.",
+    },
+    "no_group_point": {
+        "en": "{name}: {count} points on or outside the outline have no group, the first is x={x}, y={y}. "
+        "Give them a group name.",
+        "ru": "{name}: у {count} точек на границе или за ней нет группы, первая: x={x}, y={y}. "
+        "Укажите для них имя группы.",
+    },
+    "unknown_group": {
+        "en": 'There is no group "{group}" in the file. Groups in the file: {groups}.',
+        "ru": 'В файле нет группы "{group}". Группы в файле: {groups}.',
+    },
+    "no_condition": {
+        "en": 'Group "{group}" has no condition. Add it, for example boundary={{"{group}": 0}}, '
+        "or fill the value column in the file.",
+        "ru": 'Для группы "{group}" нет условия. Добавьте его, например boundary={{"{group}": 0}}, '
+        "или заполните столбец value в файле.",
+    },
+    "only_flux": {
+        "en": "At least one group needs a fixed value: with Flux alone the answer is not unique.",
+        "ru": "Хотя бы одной группе нужно задать значение: только с Flux ответ не единственный.",
+    },
+    "rough_reference": {
+        "en": "Note: the reference solution itself may be off by about {error}. More points in the file make the check more exact.",
+        "ru": "Замечание: само контрольное решение может ошибаться примерно на {error}. Чем больше точек в файле, тем точнее проверка.",
+    },
     "language": {
         "en": 'Language must be "en" or "ru", you passed {value}.',
         "ru": 'Язык: можно "en" или "ru", вы передали {value}.',

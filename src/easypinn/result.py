@@ -167,3 +167,38 @@ class PlaneResult(Result):
         axes.set_xlabel(text("position"))
         axes.set_ylabel(text("position_y"))
         return self._finish(figure, axes, save)
+
+
+class ShapeResult(Result):
+    """Solution u(x, y) on a shape from a CSV file."""
+
+    def at(self, x, y):
+        """Value at one point of the shape."""
+        x, y = number("x", x), number("y", y)
+        if not self.problem.geometry.contains(x, y):
+            fail("outside_shape", x=x, y=y)
+        return float(self._evaluate(x, y))
+
+    def plot(self, save=None):
+        """Draw a color map. save="file.png" writes it to a file."""
+        import matplotlib.pyplot as plt
+        from matplotlib.collections import LineCollection
+        from matplotlib.tri import Triangulation, UniformTriRefiner
+
+        shape = self.problem.geometry
+        mesh = UniformTriRefiner(Triangulation(*shape.nodes.T, shape.triangles)).refine_triangulation(subdiv=1)
+        figure, axes = plt.subplots(figsize=(6.4, 4.8), layout="constrained")
+        u = self._evaluate(mesh.x, mesh.y)
+        image = axes.tripcolor(mesh, u, cmap="viridis", shading="gouraud", rasterized=True)
+        axes.add_collection(LineCollection(shape.nodes[shape.edges], colors="#333333", linewidths=0.8))
+        figure.colorbar(image, ax=axes, label=text(self.problem._quantity))
+        axes.set_aspect("equal")
+        axes.set_xlabel(text("position"))
+        axes.set_ylabel(text("position_y"))
+        return self._finish(figure, axes, save)
+
+    def save_csv(self, file):
+        """Write x, y and u for every point of the original cloud."""
+        points = self.problem.geometry.points
+        table = np.column_stack([points, self._evaluate(points[:, 0], points[:, 1])])
+        np.savetxt(file, table, delimiter=",", header="x,y,u", comments="", fmt="%.8g")
