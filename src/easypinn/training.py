@@ -1,7 +1,9 @@
 """The neural network and its training. Users never need to touch this file.
 
-This is a classical PINN: a multilayer network whose weights are all
-trained by gradient descent to make the equation hold at many random points.
+This is a classical PINN: a multilayer network whose weights are all trained
+to make the equation hold at many random points. Adam and L-BFGS look only at the
+slope of the total miss. Newton's steps (Levenberg-Marquardt) look at how every
+point answers to every weight; a step costs more, but far fewer are needed.
 """
 
 import contextlib
@@ -9,6 +11,7 @@ import math
 import numbers
 from dataclasses import dataclass, replace
 
+import numpy as np
 import torch
 
 from .inputs import DTYPE
@@ -49,6 +52,7 @@ class Settings:
     lbfgs_steps: int
     learning_rate: float = 5e-3
     activation: str = "tanh"
+    newton_steps: int = 0
 
 
 QUALITY = {
@@ -56,11 +60,19 @@ QUALITY = {
     "normal": Settings(layers=3, neurons=32, points=1200, adam_steps=500, lbfgs_steps=1800),
     "high": Settings(layers=4, neurons=40, points=2500, adam_steps=1000, lbfgs_steps=6000),
 }
+# For the flow, whose equation is not linear.
+FLOW_QUALITY = {
+    "fast": Settings(layers=3, neurons=24, points=1200, adam_steps=0, lbfgs_steps=0, newton_steps=60),
+    "normal": Settings(layers=3, neurons=32, points=2500, adam_steps=0, lbfgs_steps=0, newton_steps=150),
+    "high": Settings(layers=4, neurons=36, points=4000, adam_steps=0, lbfgs_steps=0, newton_steps=300),
+}
+_REFRESH = 5  # after so many of Newton's steps the points are drawn again
 
 
-def settings_for(quality, manual):
+def settings_for(quality, manual, usual=None):
     """The chosen quality, with the numbers the user set by hand put on top."""
-    if not isinstance(quality, str) or quality not in QUALITY:
+    usual = usual or QUALITY
+    if not isinstance(quality, str) or quality not in usual:
         fail("quality", value=repr(quality))
     for name, value in manual.items():
         if name == "learning_rate":
@@ -70,11 +82,11 @@ def settings_for(quality, manual):
             if value not in ACTIVATIONS:
                 fail("activation", value=repr(value), known=", ".join(ACTIVATIONS))
             continue
-        least = 0 if name in ("adam_steps", "lbfgs_steps") else 1
+        least = 0 if name.endswith("_steps") else 1
         if isinstance(value, bool) or not isinstance(value, numbers.Integral) or value < least:
             fail("whole_number", name=name, least=least, value=repr(value))
-    settings = replace(QUALITY[quality], **manual)
-    if settings.adam_steps + settings.lbfgs_steps == 0:
+    settings = replace(usual[quality], **manual)
+    if settings.adam_steps + settings.lbfgs_steps + settings.newton_steps == 0:
         fail("no_steps")
     return settings
 
@@ -129,7 +141,6 @@ class Network(torch.nn.Module):
                 firsts = slope * firsts
         return [self._shape(h), *self._shape(firsts), *self._shape(seconds)]
 
-
     def with_third_derivatives(self, x, y):
         """Output and its derivatives by x, y, xx, xy, yy, xxx, xxy, xyy, yyy, for a flat shape."""
         h = (2 * torch.stack([x, y], dim=1) - 1) * self.stretch
@@ -139,14 +150,46 @@ class Network(torch.nn.Module):
             h, d = layer(h), d @ layer.weight.T
             if number < len(self.layers) - 1:
                 h, slope, bend, third = self.activation(h)
-                x, y, xx, xy, yy = d[:5]
-                products = torch.stack([
-                    0 * x, 0 * x, bend * x * x, bend * x * y, bend * y * y,
-                    third * x**3 + 3 * bend * xx * x, third * x * x * y + bend * (xx * y + 2 * xy * x),
-                    third * x * y * y + bend * (yy * x + 2 * xy * y), third * y**3 + 3 * bend * yy * y,
-                ])
-                d = slope * d + products
+                d = slope * d + _products(d, bend, third)
         return h, d
+
+
+def _products(d, bend, third):
+    """What the chain rule adds to the derivatives up to the third order."""
+    x, y, xx, xy, yy = d[:5]
+    return torch.stack([
+        0 * x, 0 * x, bend * x * x, bend * x * y, bend * y * y,
+        third * x**3 + 3 * bend * xx * x, third * x * x * y + bend * (xx * y + 2 * xy * x),
+        third * x * y * y + bend * (yy * x + 2 * xy * y), third * y**3 + 3 * bend * yy * y,
+    ])
+
+
+class _Separate:
+    """The same network with its own copy of the weights for every point.
+
+    One backward pass then tells for each point apart how its miss depends on the
+    weights: `copies` keeps them, one set for each group of points asked for.
+    """
+
+    def __init__(self, network):
+        self._network = network
+        self.copies = []
+
+    def with_third_derivatives(self, x, y):
+        network, count = self._network, len(x)
+        copies = [part.detach().expand(count, *part.shape).clone().requires_grad_() for part in network.parameters()]
+        self.copies.append(copies)
+        # Here points come first and derivatives second, as batches of matrices.
+        h = ((2 * torch.stack([x, y], dim=1) - 1) * network.stretch)[:, None, :]
+        d = torch.zeros(count, 9, 2, dtype=DTYPE)
+        d[:, 0, 0], d[:, 1, 1] = 2 * network.stretch
+        for number in range(len(network.layers)):
+            weight, bias = copies[2 * number].transpose(1, 2), copies[2 * number + 1]
+            h, d = h @ weight + bias[:, None, :], d @ weight
+            if number < len(network.layers) - 1:
+                h, slope, bend, third = network.activation(h)
+                d = slope * d + _products(d.transpose(0, 1), bend[:, 0], third[:, 0]).transpose(0, 1)
+        return h[:, 0], d.transpose(0, 1)
 
 
 def derivatives(function, first, second):
@@ -185,30 +228,40 @@ def watching(watcher):
         _watcher = before
 
 
-def train(make_residual, settings, seed, waviness=(1.0, 1.0), outputs=1, unknowns=0):
-    """Return a network trained by Adam first and L-BFGS after it.
+def train(make_residual, settings, seed, waviness=(1.0, 1.0), outputs=1, unknowns=0, begin=None):
+    """Return a network trained by Adam, then L-BFGS, then Newton's steps, each if asked for.
 
     make_residual(*points) gives a function that says how far the equation
     is from being satisfied by a network at those points. It is told the stage:
     0 at first, 1 for the final polish. waviness is roughly how
     many half-waves the answer has along each input. unknowns: how many numbers
     of the equation to find along the way; they are in network.unknown, from 0.
+    begin(network) may set the first weights in its own way.
+
+    For Newton's steps the residual must have a function rows(network, share): a
+    list of tables with a row for each condition and a column for each point, and
+    share, from 0 to 1, says how much of the hard part of the equation to count.
     """
     # The user's own torch random state stays untouched.
     with torch.random.fork_rng(devices=[]):
         torch.manual_seed(seed)
         network = Network(settings, waviness, outputs)
+        if begin:
+            begin(network)
     if unknowns:
         network.unknown = torch.nn.Parameter(torch.zeros(unknowns, dtype=DTYPE))
     residual = make_residual(*sample(settings.points, len(waviness), seed))
     parameters = list(network.parameters())
-    done, total = 0, settings.adam_steps + settings.lbfgs_steps
+    done, total = 0, settings.adam_steps + settings.lbfgs_steps + settings.newton_steps
 
-    def closure(stage):
+    def count():
         nonlocal done
         if _watcher:
             _watcher(min(done, total), total)
         done += 1
+
+    def closure(stage):
+        count()
         for parameter in parameters:
             parameter.grad = None
         loss = residual(network, stage).square().mean()
@@ -225,7 +278,66 @@ def train(make_residual, settings, seed, waviness=(1.0, 1.0), outputs=1, unknown
     early = settings.lbfgs_steps // 3
     _lbfgs(parameters, lambda: closure(0), early)
     _lbfgs(parameters, lambda: closure(1), settings.lbfgs_steps - early)
+    if settings.newton_steps:
+        done = settings.adam_steps + settings.lbfgs_steps
+        gentle = settings.newton_steps // 5 if done == 0 else 0
+        _newton(network, lambda turn: make_residual(*sample(settings.points, len(waviness), seed + turn)).rows,
+                settings.newton_steps, gentle, count)
     return network.requires_grad_(False)
+
+
+def _slopes(network, rows, share):
+    """Misses at all points, and how each of them changes with every weight."""
+    separate = _Separate(network)
+    tables = rows(separate, share)
+    out = []
+    for table, copies in zip(tables, separate.copies):
+        for row in table:
+            slopes = torch.autograd.grad(row.sum(), copies, retain_graph=True, allow_unused=True)
+            out.append(torch.cat([
+                (torch.zeros_like(copy) if slope is None else slope).reshape(len(row), -1)
+                for slope, copy in zip(slopes, copies)
+            ], 1))
+    return torch.cat([table.detach().reshape(-1) for table in tables]), torch.cat(out)
+
+
+def _newton(network, draw, steps, gentle, count):
+    """Levenberg-Marquardt: solve for the weights as if every miss were linear in them.
+
+    draw(turn) gives the rows for a new set of points. During the first `gentle`
+    steps the hard part of the equation is switched on little by little.
+    """
+    parameters = list(network.parameters())
+    caution = 1e-2
+    for step in range(steps):
+        count()
+        if step % _REFRESH == 0:
+            rows = draw(step // _REFRESH)
+            share = min(1.0, 0.05 + step / gentle) if gentle else 1.0
+        miss, slopes = _slopes(network, rows, share)
+        loss = float(miss @ miss)
+        if loss < 1e-8 and share == 1:
+            break
+        table = slopes.numpy()
+        square = torch.from_numpy(np.dot(table.T, table))
+        push = slopes.T @ miss
+        usual = square.diagonal().mean()
+        before = torch.nn.utils.parameters_to_vector(parameters).detach().clone()
+        for _ in range(10):
+            careful = square.clone()
+            careful.diagonal().add_(caution * usual)
+            factor, trouble = torch.linalg.cholesky_ex(careful)
+            if not trouble:
+                move = torch.cholesky_solve(push[:, None], factor)[:, 0]
+                torch.nn.utils.vector_to_parameters(before - move, parameters)
+                with torch.no_grad():
+                    now = sum(float(part.square().sum()) for part in rows(network, share))
+                if now < loss:
+                    caution = max(caution / 3, 1e-14)
+                    break
+            caution *= 4
+        else:
+            torch.nn.utils.vector_to_parameters(before, parameters)
 
 
 def _lbfgs(parameters, closure, steps):

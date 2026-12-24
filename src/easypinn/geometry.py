@@ -91,9 +91,14 @@ class Geometry:
                 inside[i] = (np.einsum("k,tkj->tj", [1.0, *flat[i]], shares) > -1e-7).all(1).any()
         return inside.reshape(places.shape[:-1])
 
-    def spread(self, *unit):
-        """Spread points of the unit square or cube evenly over the shape."""
-        total = np.cumsum(measures(self.nodes, self.cells))
+    def spread(self, *unit, follow=0.0):
+        """Spread points of the unit square or cube evenly over the shape.
+
+        follow: which share of them goes instead where the points of the file are dense.
+        """
+        sizes = measures(self.nodes, self.cells)
+        real = sizes > 1e-12 * self.size**self.dimensions
+        total = np.cumsum((1 - follow) * sizes / sizes.sum() + follow * real / real.sum())
         target = unit[0].numpy() * total[-1]
         chosen = np.minimum(np.searchsorted(total, target), len(total) - 1)
         before = np.where(chosen > 0, total[chosen - 1], 0.0)

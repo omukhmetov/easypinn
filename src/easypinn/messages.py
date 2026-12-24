@@ -33,9 +33,9 @@ _TEXTS = {
     "or": {"en": " or ", "ru": " или "},
     "solving": {
         "en": "Solving {name}. Network: {layers} layers of {neurons} neurons ({activation}), {points} points, "
-        "Adam {adam_steps} steps, L-BFGS {lbfgs_steps} steps...",
+        "{steps}...",
         "ru": "Решаю {name}. Сеть: слоёв {layers} по {neurons} нейронов ({activation}), точек {points}, "
-        "шагов Adam {adam_steps}, шагов L-BFGS {lbfgs_steps}...",
+        "{steps}...",
     },
     "unknown_setting": {
         "en": "Unknown setting {name}. You can set: {known}.",
@@ -50,8 +50,8 @@ _TEXTS = {
         "ru": "Незнакомая функция активации {value}. Можно: {known}.",
     },
     "no_steps": {
-        "en": "adam_steps and lbfgs_steps cannot both be 0: the network would not be trained.",
-        "ru": "adam_steps и lbfgs_steps не могут быть оба равны 0: сеть не будет обучаться.",
+        "en": "The numbers of steps cannot all be 0: the network would not be trained.",
+        "ru": "Числа шагов не могут быть все равны 0: сеть не будет обучаться.",
     },
     "positive": {
         "en": "{name} must be greater than zero, you passed {value}.",
@@ -359,6 +359,37 @@ _TEXTS = {
     "position": {"en": "position x", "ru": "координата x"},
     "position_y": {"en": "position y", "ru": "координата y"},
     "temperature": {"en": "temperature", "ru": "температура"},
+    "vorticity": {"en": "vorticity", "ru": "завихренность"},
+    "heat_flux": {"en": "heat flux", "ru": "тепловой поток"},
+    "wall_flux": {"en": "heat entering through the wall", "ru": "тепло внутрь через стенку"},
+    "unit_position": {"en": "m", "ru": "м"},
+    "unit_temperature": {"en": "°C", "ru": "°C"},
+    "unit_heat_flux": {"en": "W/m²", "ru": "Вт/м²"},
+    "unit_wall_flux": {"en": "W/m²", "ru": "Вт/м²"},
+    "unit_speed": {"en": "m/s", "ru": "м/с"},
+    "unit_velocity_x": {"en": "m/s", "ru": "м/с"},
+    "unit_velocity_y": {"en": "m/s", "ru": "м/с"},
+    "unit_pressure": {"en": "Pa", "ru": "Па"},
+    "unit_vorticity": {"en": "1/s", "ru": "1/с"},
+    "along_line": {"en": "distance from ({start}) to ({end})", "ru": "расстояние от ({start}) до ({end})"},
+    "along_wall": {"en": "distance along {group}", "ru": "расстояние вдоль {group}"},
+    "wall_from": {"en": "from ({place})", "ru": "от точки ({place})"},
+    "approximate_title": {"en": "approximate, error about {error}", "ru": "приблизительно, ошибка около {error}"},
+    "not_checked_title": {"en": "found from derivatives, accuracy not checked", "ru": "получено через производные, точность не проверялась"},
+    "steps_adam": {"en": "Adam {count} steps", "ru": "шагов Adam {count}"},
+    "steps_lbfgs": {"en": "L-BFGS {count} steps", "ru": "шагов L-BFGS {count}"},
+    "steps_newton": {"en": "Newton {count} steps", "ru": "шагов Ньютона {count}"},
+    "bad_limits": {"en": "The scale cannot go from {low} to {high}: low must be less than high.", "ru": "Шкала не может идти от {low} до {high}: нижняя граница должна быть меньше верхней."},
+    "bad_levels": {"en": "levels must be a whole number from 2 to 60; you passed {value}.", "ru": "levels: нужно целое число от 2 до 60, вы передали {value}."},
+    "bad_line": {"en": "The line needs two different points, each with coordinates {axes}.", "ru": "Для графика по линии нужны две разные точки, у каждой координаты {axes}."},
+    "line_misses": {"en": "The line from ({start}) to ({end}) does not touch the shape.", "ru": "Линия от ({start}) до ({end}) не проходит через форму."},
+    "flat_wall_only": {"en": "The graph along a wall works for flat shapes only. For a solid shape use the graph along a line.", "ru": "График вдоль стенки есть только для плоских форм. Для объёмной формы возьмите график по линии."},
+    "flat_view_only": {"en": "{view} works for flat shapes only.", "ru": "{view} работает только для плоских форм."},
+    "choose_from": {"en": "{name}: unknown value {value}. You can use: {known}.", "ru": "{name}: незнакомое значение {value}. Можно: {known}."},
+    "no_wall": {
+        "en": 'Group "{group}" has no edge of the outline of its own.',
+        "ru": 'У группы "{group}" нет своего участка границы.',
+    },
     "not_accurate_title": {"en": "NOT ACCURATE", "ru": "НЕТОЧНЫЙ РЕЗУЛЬТАТ"},
 }
 

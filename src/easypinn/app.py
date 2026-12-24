@@ -23,12 +23,13 @@ from urllib.parse import parse_qs, urlsplit
 from .flow import FlowShape, read_flow_conditions
 from .geometry import Geometry
 from .messages import EasyPinnError, fail, set_language, text
+from .result import COLORS
 from .shape import SENSOR_WEIGHT, Flux, PoissonShape, read_conditions, read_sensors
 from .template import make_channel_template, make_flow_template, make_sensor_template, make_template
-from .training import QUALITY, watching
+from .training import FLOW_QUALITY, QUALITY, watching
 
 _LIMIT = 50  # megabytes in one request
-_WHOLE = ("layers", "neurons", "points", "adam_steps", "lbfgs_steps")
+_WHOLE = ("layers", "neurons", "points", "adam_steps", "lbfgs_steps", "newton_steps")
 
 # Ready examples: how to write the files, and what goes into the fields.
 EXAMPLES = {
@@ -91,7 +92,8 @@ class _Job:
                     "doubt": _plain(self._problem._reference_doubt),
                     "errors": {name: _plain(error) for name, error in getattr(result, "errors", {}).items()}}
             if getattr(result, "found", None) is not None:
-                out["found"] = {"name": result.problem.unknown_words(), "value": result.found,
+                out["found"] = {"name": result.problem.unknown_words(),
+                                "kind": "conductivity" if result.problem.unknown == "conductivity" else "flux", "value": result.found,
                                 "classical": result.classical, "margin": result.margin}
         return out
 
@@ -264,16 +266,35 @@ class Workshop:
         from .drawing import draw_groups
 
         shape = self._shape(key)
-        return self._picture(lambda save: draw_groups(shape, {name: name for name in shape.groups}, save))
+        return self._picture(lambda save: draw_groups(shape, {name: name for name in shape.groups}, save, units=True))
 
-    def draw_result(self, key, what=None, axis=None, value=None):
+    def draw_result(self, key, given):
+        """The picture the page asks for: see plot() for what can be chosen."""
         result = self._find(key).result
-        options = {}
-        if what:
-            options["what"] = what
-        if axis in ("x", "y", "z") and result.problem.geometry.dimensions == 3:
-            options[axis] = _number(axis, value)
-        return self._picture(lambda save: result.plot(save=save, **options))
+        axes = result.problem.geometry.axes
+        options = {name: given[name] for name in ("what", "view", "group", "colors") if given.get(name)}
+        options |= {name: _number(name, given[name]) for name in ("low", "high") if given.get(name, "").strip()}
+        if given.get("levels", "").strip():
+            levels = _number("levels", given["levels"])
+            options["levels"] = int(levels) if levels == int(levels) else levels
+        if given.get("axis") in axes and len(axes) == 3:
+            options[given["axis"]] = _number(given["axis"], given.get("value"))
+        if given.get("view") == "line":
+            for end in ("start", "end"):
+                options[end] = [_number(f"{end} {axis}", given.get(f"{end}_{axis}", "")) for axis in axes]
+        return self._picture(lambda save: result.plot(save=save, units=True, points=bool(given.get("points")), **options))
+
+    def solid(self, key, given):
+        """A solid shape with its answer, for the page to draw and turn."""
+        from .drawing import solid_model
+
+        result = self._find(key).result
+        shape = result.problem.geometry
+        if shape.dimensions != 3 or given.get("what") not in result._known() or given.get("axis") not in shape.axes:
+            fail("page_lost")
+        limits = [_number(name, given[name]) if given.get(name, "").strip() else None for name in ("low", "high")]
+        colors = given.get("colors") if given.get("colors") in COLORS else COLORS[0]
+        return solid_model(result, given["what"], given["axis"], _number(given["axis"], given.get("value")), colors, *limits)
 
     def _picture(self, draw):
         import matplotlib.pyplot as plt
@@ -330,7 +351,8 @@ def usual_settings():
         "carried": PoissonShape._extra_settings["outline_weight"],
         "flow": FlowShape._extra_settings["outline_weight"],
     }
-    return {"quality": {name: asdict(settings) for name, settings in QUALITY.items()}, "outline_weight": weights,
+    return {"quality": {name: asdict(settings) for name, settings in QUALITY.items()},
+            "flow_quality": {name: asdict(settings) for name, settings in FLOW_QUALITY.items()}, "outline_weight": weights,
             "sensor_weight": SENSOR_WEIGHT}
 
 
@@ -386,8 +408,9 @@ class _Handler(BaseHTTPRequestHandler):
             if address.path == "/shape.png":
                 self._send(workshop.draw_shape(given.get("shape")), "image/png")
             elif address.path == "/result.png":
-                picture = workshop.draw_result(given.get("job"), given.get("what"), given.get("axis"), given.get("value"))
-                self._send(picture, "image/png")
+                self._send(workshop.draw_result(given.get("job"), given), "image/png")
+            elif address.path == "/solid":
+                self._send(workshop.solid(given.get("job"), given))
             elif address.path == "/report":
                 self._send(workshop.report(given.get("job")))
             elif address.path == "/answer.csv":

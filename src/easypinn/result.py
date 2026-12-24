@@ -167,7 +167,102 @@ class PlaneResult(Result):
         return self._finish(figure, axes, save)
 
 
-class ShapeResult(Result):
+VIEWS = ("map", "bands", "lines", "arrows", "streams", "line", "wall")
+COLORS = ("viridis", "turbo", "coolwarm", "gray")
+
+
+class FieldResult(Result):
+    """An answer on a shape from a CSV file, which can be looked at in many ways."""
+
+    def _known(self):
+        """Names of everything that can be drawn."""
+
+    def _field(self, name, *place):
+        """One quantity at many places."""
+
+    def _vector(self, x, y):
+        """What the arrows and streamlines follow."""
+
+    def _errors_of(self):
+        """The checked error of each quantity; what is missing there was not checked."""
+
+    def _label(self, name, units=False):
+        return text(name) + (f", {text('unit_' + name)}" if units else "")
+
+    def plot(self, save=None, what=None, view="map", x=None, y=None, z=None, start=None, end=None, group=None,
+             levels=None, low=None, high=None, colors="viridis", points=False, units=False, turn=-60, tilt=30):
+        """Draw the answer. save="file.png" writes the picture to a file.
+
+        what: the quantity, such as "temperature", "heat_flux", "speed", "pressure" or "vorticity".
+        view: "map" colors the shape smoothly, "bands" in steps, "lines" draws lines of equal value,
+            "arrows" shows directions and "streams" the paths of the fluid (or of the heat);
+            "line" is a graph from start=(x, y) to end=(x, y), "wall" a graph along group="name".
+        levels: how many bands or lines. low, high: limits of the color scale.
+        colors: "viridis", "turbo", "coolwarm" or "gray". points=True shows the points of the file.
+        units=True writes SI units on the picture, if that is what you use.
+
+        A solid shape is drawn from outside and cut open. Choose the cut with
+        x=..., y=... or z=... and the side to look from with turn and tilt, in degrees.
+        """
+        from . import drawing
+
+        for name, value, known in (("view", view, VIEWS), ("colors", colors, COLORS)):
+            if value not in known:
+                fail("choose_from", name=name, value=repr(value), known=", ".join(known))
+        if what is not None and what not in self._known():
+            fail("what_to_draw", value=repr(what), known=", ".join(self._known()))
+        if levels is not None and (isinstance(levels, bool) or not isinstance(levels, int) or not 2 <= levels <= 60):
+            fail("bad_levels", value=repr(levels))
+        look = {"view": view, "levels": levels, "colors": colors, "points": points, "units": units,
+                "low": None if low is None else number("low", low), "high": None if high is None else number("high", high),
+                "turn": number("turn", turn), "tilt": number("tilt", tilt)}
+        shape = self.problem.geometry
+        cut = {axis: number(axis, value) for axis, value in (("x", x), ("y", y), ("z", z)) if value is not None}
+        if view in ("arrows", "streams") and shape.dimensions == 3:
+            fail("flat_view_only", view=view)
+        if view == "arrows":
+            what = self._vector_name
+        names = [what] if what else self._usual(view)
+        if view == "line":
+            figure, axes = drawing.draw_line(self, names[0], start, end, look)
+        elif view == "wall":
+            figure, axes = drawing.draw_wall(self, names[0], group, look)
+        elif shape.dimensions == 2:
+            figure, axes = drawing.draw_maps(self, names, look)
+        else:
+            if len(cut) > 1:
+                fail("one_cut")
+            figure, axes = drawing.draw_solid(self, names[0], *next(iter(cut.items()), (None, None)), look)
+        for place, name in zip(axes, names):
+            words, color = self._warning(name)
+            if words:
+                before = place.get_title()
+                place.set_title(f"{before}\n{words}" if before else words, color=color, fontsize=10)
+        return drawing._show(figure, save)
+
+    def _warning(self, name):
+        """How far a picture of this quantity can be trusted: words and their color."""
+        error = self._errors_of().get(name)
+        if self.status == "bad" and (error is None or error > APPROXIMATE):
+            words, color = f"{text('not_accurate_title')} ({percent(self.error if error is None else error)})", "#b3261e"
+        elif error is None:
+            words, color = text("not_checked_title"), "#855200"
+        elif error >= GOOD:
+            words, color = text("approximate_title", error=percent(error)), "#855200"
+        else:
+            return "", "#222222"
+        return words, color
+
+
+def _slopes(function, *place):
+    """Derivatives of a function along each axis, at many places."""
+    place = np.broadcast_arrays(*(np.asarray(part, float) for part in place))
+    given = [torch.tensor(part.ravel(), dtype=DTYPE, requires_grad=True) for part in place]
+    found = torch.autograd.grad(function(*given).sum(), given)
+    return [part.numpy().reshape(place[0].shape) for part in found]
+
+
+class ShapeResult(FieldResult):
     """Solution on a flat or solid shape from a CSV file.
 
     With sensors: found is the number that was looked for, classical the same by a
@@ -199,23 +294,27 @@ class ShapeResult(Result):
             fail("outside_shape", place=shape.place(place))
         return float(self._evaluate(*place))
 
-    def plot(self, save=None, x=None, y=None, z=None):
-        """Draw a color map. save="file.png" writes it to a file.
+    _vector_name = "heat_flux"
 
-        A solid shape is drawn from outside and cut open. Choose the cut with
-        x=..., y=... or z=...; by default it goes through the middle.
-        """
-        from .drawing import draw_flat, draw_solid
+    def _known(self):
+        return ["temperature", "heat_flux"]
 
-        cut = {axis: value for axis, value in (("x", x), ("y", y), ("z", z)) if value is not None}
-        shape = self.problem.geometry
-        if shape.dimensions == 2:
-            figure, axes = draw_flat(self)
-        else:
-            if len(cut) > 1:
-                fail("one_cut")
-            figure, axes = draw_solid(self, *next(iter(cut.items()), (None, None)))
-        return self._finish(figure, axes, save)
+    def _usual(self, view):
+        return ["temperature"]
+
+    def _errors_of(self):
+        return {"temperature": self.error}
+
+    def _heat_flow(self, *place):
+        return [-self.problem.conductivity * slope for slope in _slopes(self._function, *place)]
+
+    def _vector(self, x, y):
+        return self._heat_flow(x, y)
+
+    def _field(self, name, *place):
+        if name == "temperature":
+            return self._evaluate(*place)
+        return np.sqrt(sum(part**2 for part in self._heat_flow(*place)))
 
     def save_csv(self, file):
         """Write the coordinates and u for every point of the original cloud."""
@@ -224,13 +323,13 @@ class ShapeResult(Result):
         np.savetxt(file, table, delimiter=",", header=",".join([*shape.axes, "u"]), comments="", fmt="%.8g")
 
 
-class FlowResult(Result):
+class FlowResult(FieldResult):
     """Velocity and pressure of a fluid, and its temperature if it was asked for.
 
     `errors` holds the error of each; `error` is the largest of them.
     """
 
-    _names = ("velocity_x", "velocity_y", "speed", "pressure", "temperature")
+    _vector_name = "speed"
 
     def __init__(self, problem, flow, heat, errors):
         super().__init__(problem, flow, max(errors.values()))
@@ -260,19 +359,34 @@ class FlowResult(Result):
             fail("outside_shape", place=shape.place(place))
         return {name: float(value) for name, value in self._fields(*place).items()}
 
-    def plot(self, save=None, what=None):
-        """Draw color maps of the speed and the temperature. save="file.png" writes them to a file.
+    def _known(self):
+        names = ["speed", "pressure", "velocity_x", "velocity_y", "vorticity"]
+        return names + (["temperature", "heat_flux"] if self._heat else [])
 
-        what: one of "speed", "pressure", "temperature", "velocity_x", "velocity_y".
-        """
-        from .drawing import draw_fields
+    def _usual(self, view):
+        if view == "wall":
+            return ["pressure"]
+        if view in ("line", "streams"):
+            return ["speed"]
+        return ["speed", "temperature" if self._heat else "pressure"]
 
-        known = [name for name in self._names if name != "temperature" or self._heat]
-        if what is not None and what not in known:
-            fail("what_to_draw", value=repr(what), known=", ".join(known))
-        chosen = [what] if what else ["speed", "temperature" if self._heat else "pressure"]
-        figure, axes = draw_fields(self, chosen)
-        return self._finish(figure, axes, save)
+    def _errors_of(self):
+        speed = self.errors["velocity"]
+        return {**self.errors, "speed": speed, "velocity_x": speed, "velocity_y": speed}
+
+    def _vector(self, x, y):
+        found = self._fields(x, y)
+        return found["velocity_x"], found["velocity_y"]
+
+    def _heat_flow(self, *place):
+        return self._heat._heat_flow(*place)
+
+    def _field(self, name, *place):
+        if name == "vorticity":
+            return _slopes(lambda *at: self._function(*at)[1], *place)[0] - _slopes(lambda *at: self._function(*at)[0], *place)[1]
+        if name == "heat_flux":
+            return self._heat._field(name, *place)
+        return self._fields(*place)[name]
 
     def save_csv(self, file):
         """Write the coordinates and all answers for every point of the original cloud."""

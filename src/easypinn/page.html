@@ -50,7 +50,7 @@ table { width: 100%; border-collapse: collapse; }
 th { text-align: left; font-weight: 400; color: var(--soft); font-size: 14.5px; padding: 0 8px 4px 0; }
 td { padding: 4px 8px 4px 0; vertical-align: top; }
 td.name { padding-top: 11px; overflow-wrap: anywhere; }
-td:nth-child(1) { width: 30%; } td:nth-child(2) { width: 38%; }
+td:nth-child(1) { width: 27%; } td:nth-child(2) { width: 35%; }
 .dot { display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-right: 8px; }
 .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 18px; }
 .fields label { display: block; } .fields label > span { display: block; font-size: 14.5px; margin-bottom: 3px; }
@@ -70,6 +70,11 @@ aside { background: var(--sheet); padding: 28px 32px; min-height: calc(100vh - 6
 .tools { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: end; margin: 14px 0; }
 .tools label { font-size: 14.5px; } .tools input[type=text], .tools select { width: auto; } .tools .place input { width: 84px; }
 .tools input[type=range] { width: 200px; accent-color: var(--act); vertical-align: middle; }
+.tools > label > span:first-child { color: var(--soft); }
+.tools .short { width: 84px !important; } .tools .check { margin: 0; }
+#looks summary { font: inherit; color: var(--act); text-decoration: underline; padding: 0; } #looks { margin: 0 0 12px; }
+.withunit { display: flex; gap: 7px; align-items: baseline; } .withunit .unit { color: var(--soft); font-size: 14.5px; white-space: nowrap; }
+#model { display: block; width: 100%; height: min(62vh, 560px); background: #fff; touch-action: none; cursor: grab; } #model:active { cursor: grabbing; }
 output { display: block; min-height: 1.5em; }
 @media (max-width: 960px) { main { display: block; } form, aside, header { padding-left: 18px; padding-right: 18px; } header { flex-wrap: wrap; } header p { order: 3; flex-basis: 100%; } .sheet { position: static; } aside { min-height: 0; } .empty { padding: 24px 0; } }
 @media (max-width: 480px) { .fields { grid-template-columns: 1fr; } }
@@ -151,10 +156,25 @@ output { display: block; min-height: 1.5em; }
     <p id="found_words" style="font-size:18px"></p>
     <p id="verdict_words"></p>
   </div>
-  <div id="view" class="tools" hidden>
-    <label id="what_line"><span data-t="show"></span> <select id="what"></select></label>
-    <label id="cut_line"><span data-t="cut"></span> <select id="axis"></select> <input type="range" id="cut" min="0" max="100" value="50"> <span id="cut_words"></span></label>
+  <div id="view" hidden>
+    <div class="tools">
+      <label><span data-t="view"></span> <select id="kind"></select></label>
+      <label id="what_line"><span data-t="show"></span> <select id="what"></select></label>
+      <label id="wall_line"><span data-t="wall_group"></span> <select id="wall"></select></label>
+      <span id="cut_line"><label><span data-t="cut"></span> <select id="axis"></select></label> <input type="range" id="cut" min="0" max="100" value="50"> <span id="cut_words"></span></span>
+      <span id="line_line" class="place"></span>
+    </div>
+    <details id="looks"><summary data-t="looks"></summary>
+      <div class="tools">
+        <label id="colors_line"><span data-t="colors"></span> <select id="colors"></select></label>
+        <label id="levels_line"><span data-t="levels"></span> <input type="text" id="levels" class="short" inputmode="numeric"></label>
+        <label><span data-t="low"></span> <input type="text" id="low" class="short"></label>
+        <label><span data-t="high"></span> <input type="text" id="high" class="short"> <span id="scale_unit"></span></label>
+        <label class="check" id="points_line"><input type="checkbox" id="with_points"><span data-t="with_points"></span></label>
+      </div>
+    </details>
   </div>
+  <div id="turning" hidden><canvas id="model" tabindex="0" role="img"></canvas><p class="note" data-t="turn_note"></p></div>
   <img id="picture" alt="" hidden>
   <div id="after" hidden>
     <div class="tools"><span class="place" id="place"></span><button type="button" id="ask" data-t="ask"></button></div>
@@ -172,42 +192,45 @@ const WORDS = {
     about: "Расчёт теплопередачи и течений без кода. Файлы остаются на этом компьютере.", other: "English",
     task: "Что посчитать?", solid: "Тепло в детали", solid_note: "Установившаяся температура твёрдого тела, плоского или объёмного",
     carried: "Тепло в потоке с известной скоростью", carried_note: "Скорость жидкости вы задаёте сами",
-    flow: "Течение и тепло", flow_note: "Программа сама найдёт скорость, давление и температуру. Плоские формы, медленный поток",
-    shape: "Форма", shape_note: "Файл CSV со столбцами x, y, group (и z для объёмной формы). У точек на границе имя группы, у точек внутри пусто.",
+    flow: "Течение и тепло", flow_note: "Программа сама найдёт скорость, давление и температуру. Плоские формы, установившееся течение",
+    shape: "Форма", shape_note: "Файл CSV со столбцами x, y, group (и z для объёмной формы), координаты в метрах. У точек на границе имя группы, у точек внутри пусто.",
     load_points: "Загрузить points.csv", example: "Открыть готовый пример", samples: "Образцы файлов для Excel:",
     edges: "Условия на границе", with_heat: "Считать и температуру", group: "Группа", kind: "Условие", value: "Значение",
-    edges_note: "Значение: число или формула с координатами, например 20+5*x или 6*y*(1-y).",
+    edges_note: "Значение: число или формула с координатами, например 20+5*x или 6*y*(1-y), где координаты в метрах.",
     load_conditions: "Заполнить из conditions.csv", save_conditions: "Скачать эти условия",
     temperature: "температура", flux: "поток тепла", insulated: "теплоизоляция", in_file: "значения из файла",
     wall: "стенка", speed: "втекает, скорость", outlet: "вытекает", velocity_x: "стенка движется по x", velocity_y: "стенка движется по y", choose: "выберите",
     numbers_solid: "Свойства материала", numbers_carried: "Свойства жидкости и скорость", numbers_flow: "Свойства жидкости",
     conductivity: "Теплопроводность", source: "Источник тепла внутри", density: "Плотность", heat_capacity: "Теплоёмкость", viscosity: "Вязкость (динамическая)",
     speed_x: "Скорость по x", speed_y: "Скорость по y", speed_z: "Скорость по z",
-    u_conductivity: "Вт/(м·К)", u_source: "Вт/м³", u_density: "кг/м³", u_heat_capacity: "Дж/(кг·К)", u_viscosity: "Па·с", u_speed: "м/с",
-    units: "Единицы указаны для координат в метрах. Можно взять другую систему, но одну для всех чисел.",
-    measured: "Датчики, если что-то неизвестно", measured_note: "Программа может найти теплопроводность или поток тепла по измеренным температурам. Поставьте знак ? вместо неизвестного числа и загрузите CSV со столбцами x, y, temperature (и z для объёмной формы).",
-    load_sensors: "Загрузить sensors.csv", drop_sensors: "Убрать датчики", sensor_example: "Открыть пример с датчиками", sensor_words: s => `${s.name}: измерений ${s.count}, от ${short(s.low)} до ${short(s.high)}.`,
+    u_conductivity: "Вт/(м·К)", u_source: "Вт/м³", u_density: "кг/м³", u_heat_capacity: "Дж/(кг·К)", u_viscosity: "Па·с", u_speed: "м/с", u_velocity_x: "м/с", u_velocity_y: "м/с", u_temperature: "°C", u_flux: "Вт/м²", u_heat_flux: "Вт/м²", u_pressure: "Па", u_vorticity: "1/с", u_length: "м",
+    units: "Если форма начерчена в миллиметрах, разделите координаты в файле на 1000.",
+    measured: "Датчики, если что-то неизвестно", measured_note: "Программа может найти теплопроводность или поток тепла по измеренным температурам. Поставьте знак ? вместо неизвестного числа и загрузите CSV со столбцами x, y, temperature (и z для объёмной формы), координаты в метрах, температура в °C.",
+    load_sensors: "Загрузить sensors.csv", drop_sensors: "Убрать датчики", sensor_example: "Открыть пример с датчиками", sensor_words: s => `${s.name}: измерений ${s.count}, от ${short(s.low)} до ${short(s.high)} °C.`,
     need_sensors: "Знак ? означает, что число неизвестно. Загрузите sensors.csv с измеренными температурами.", need_unknown: "Датчики загружены, но искать нечего. Поставьте знак ? вместо теплопроводности или потока тепла либо уберите датчики.",
-    found: f => `Найдено: ${f.name} ${short(f.value)}`, found_more: f => `Обычный метод даёт ${short(f.classical)}. ` + (f.margin == null ? "Чтобы оценить погрешность, нужно хотя бы 3 датчика." : `Из-за разброса датчиков возможна погрешность около ±${short(+f.margin.toPrecision(2))}.`),
+    found: f => `Найдено: ${f.name} ${short(f.value)} ${T("u_" + f.kind)}`, found_more: f => `Обычный метод даёт ${short(f.classical)} ${T("u_" + f.kind)}. ` + (f.margin == null ? "Чтобы оценить погрешность, нужно хотя бы 3 датчика." : `Из-за разброса датчиков возможна погрешность около ±${short(+f.margin.toPrecision(2))} ${T("u_" + f.kind)}.`),
     sensor_weight: "Вес датчиков",
     more: "Дополнительно: нейросеть", more_note: "Пустое поле означает обычное значение, оно видно серым.",
     quality: "Точность", fast: "быстро, для пробы", normal: "обычная", high: "высокая, в несколько раз дольше",
     network: "Нейросеть", flow_network: "Нейросеть для течения (и для температуры, если ниже пусто)", second_network: "Отдельно для температуры", second_note: "Заполните, если второй сети нужны другие настройки.",
-    layers: "Скрытых слоёв", neurons: "Нейронов в слое", points: "Точек обучения", adam_steps: "Шагов Adam", lbfgs_steps: "Шагов L-BFGS", learning_rate: "Скорость обучения Adam",
+    layers: "Скрытых слоёв", neurons: "Нейронов в слое", points: "Точек обучения", adam_steps: "Шагов Adam", lbfgs_steps: "Шагов L-BFGS", newton_steps: "Шагов Ньютона (главный метод для течения)", learning_rate: "Скорость обучения Adam",
     activation: "Функция активации", outline_weight: "Вес условий на границе", seed: "Номер попытки", as_usual: "обычная",
     go: "Рассчитать", empty: "Загрузите файл с точками или откройте готовый пример. Здесь появится ваша форма, а после расчёта ответ.",
     stop: "Остановить", stopped: "Расчёт остановлен", stopping: "Останавливаю",
     working: (n, of, p) => (of > 1 ? (n == 1 ? "Считаю течение" : "Считаю температуру") : "Считаю") + `: ${p}%`, checking: "Проверяю ответ обычным методом",
     good: "Результату можно верить", approximate: "Результат приблизительный", bad: "Результату верить нельзя",
     w_good: e => `Отличие от контрольного расчёта ${e}.`,
-    w_approximate: e => `Отличие от контрольного расчёта ${e}. Чтобы получить точнее, выберите высокую точность или увеличьте число шагов L-BFGS.`,
-    w_bad: e => `Отличие от контрольного расчёта ${e}. Не делайте выводов по этой картинке. Выберите высокую точность, увеличьте число шагов L-BFGS или уменьшите скорость потока, если он есть.`,
+    w_approximate: (e, steps) => `Отличие от контрольного расчёта ${e}. Чтобы получить точнее, выберите высокую точность или увеличьте число шагов ${steps}.`,
+    w_bad: (e, steps) => `Отличие от контрольного расчёта ${e}. Не делайте выводов по этой картинке. Выберите высокую точность, увеличьте число шагов ${steps} или уменьшите скорость потока, если он есть.`,
     parts: "По отдельности:", took: s => `Расчёт занял ${s}.`, sec: "с", min: "мин", doubt: e => `Сам контрольный расчёт может ошибаться примерно на ${e}: добавьте точек в файл.`,
     unclear: "неизвестно, числа слишком велики", reynolds: r => `Число Рейнольдса: ${r}.`,
-    show: "Показать", both: "скорость и температуру", s_speed: "скорость", s_pressure: "давление", s_temperature: "температуру", s_velocity_x: "скорость по x", s_velocity_y: "скорость по y",
+    show: "Величина", both: "скорость и температура", newton: "Ньютона", s_speed: "скорость", s_pressure: "давление", s_temperature: "температура", s_heat_flux: "тепловой поток", s_vorticity: "завихренность",
+    view: "Вид", v_solid: "объёмная форма, можно вращать", v_map: "плавная карта", v_bands: "цветные полосы", v_lines: "изолинии с числами", v_arrows: "стрелки", v_streams: "линии тока", v_streams_heat: "линии теплового потока", v_line: "график вдоль линии", v_wall: "график вдоль стенки",
+    from: "От точки", to: "до точки", wall_group: "Стенка", no_cut: "без разреза", turn_note: "Поворачивайте мышью, пальцем или стрелками на клавиатуре.",
+    looks: "Цвета и шкала", colors: "Цвета", c_viridis: "от синего к жёлтому", c_turbo: "радуга, как в Ansys", c_coolwarm: "синий и красный", c_gray: "оттенки серого", levels: "Сколько полос или линий", low: "Шкала от", high: "до", with_points: "Показать точки и сетку", by_itself: "сама", s_velocity_x: "скорость по x", s_velocity_y: "скорость по y",
     a_speed: "скорость", a_velocity: "скорость", a_pressure: "давление", a_temperature: "температура", a_velocity_x: "скорость по x", a_velocity_y: "скорость по y",
     cut: "Разрез", ask: "Узнать в точке", save_answer: "Скачать ответ в CSV", save_picture: "Скачать картинку",
-    shape_words: s => `${s.name}: форма ${s.axes.length == 2 ? "плоская" : "объёмная"}, точек ${s.points}. Размеры: ${s.sizes}.`,
+    shape_words: s => `${s.name}: форма ${s.axes.length == 2 ? "плоская" : "объёмная"}, точек ${s.points}. Размеры: ${s.sizes} м.`,
     need_shape: "Сначала загрузите форму или откройте пример.", need_fields: "Заполните поля, выделенные красным.", need_choice: g => `Выберите условие для группы «${g}».`,
     flat_only: "Течение пока считается только на плоских формах. Уберите столбец z или выберите другую задачу.", gone: "Программа не отвечает. Проверьте, не закрыто ли её окно, и запустите её снова.",
     p_shape: "Форма с группами точек", p_result: "Картинка с ответом", stale: "Вы изменили данные. Ответ на картинке относится к прежним."
@@ -216,42 +239,45 @@ const WORDS = {
     about: "Heat transfer and flow without code. Your files stay on this computer.", other: "Русский",
     task: "What to compute?", solid: "Heat in a part", solid_note: "Steady temperature of a solid body, flat or 3D",
     carried: "Heat in a flow of known speed", carried_note: "You give the speed of the fluid",
-    flow: "Flow and heat", flow_note: "Speed, pressure and temperature are found for you. Flat shapes, slow flow",
-    shape: "Shape", shape_note: "A CSV file with columns x, y, group (and z for a 3D shape). Points on the outline have a group name; for points inside it is empty.",
+    flow: "Flow and heat", flow_note: "Speed, pressure and temperature are found for you. Flat shapes, steady flow",
+    shape: "Shape", shape_note: "A CSV file with columns x, y, group (and z for a 3D shape), coordinates in meters. Points on the outline have a group name; for points inside it is empty.",
     load_points: "Load points.csv", example: "Open a ready example", samples: "Sample files for Excel:",
     edges: "Conditions on the outline", with_heat: "Compute the temperature too", group: "Group", kind: "Condition", value: "Value",
-    edges_note: "A value is a number or a formula with coordinates, such as 20+5*x or 6*y*(1-y).",
+    edges_note: "A value is a number or a formula with coordinates, such as 20+5*x or 6*y*(1-y), with coordinates in meters.",
     load_conditions: "Fill in from conditions.csv", save_conditions: "Download these conditions",
     temperature: "temperature", flux: "heat flux", insulated: "insulated", in_file: "values from the file",
     wall: "wall", speed: "flows in, speed", outlet: "flows out", velocity_x: "wall moves along x", velocity_y: "wall moves along y", choose: "choose",
     numbers_solid: "Material", numbers_carried: "Fluid and its speed", numbers_flow: "Fluid",
     conductivity: "Thermal conductivity", source: "Heat source inside", density: "Density", heat_capacity: "Heat capacity", viscosity: "Dynamic viscosity",
     speed_x: "Speed along x", speed_y: "Speed along y", speed_z: "Speed along z",
-    u_conductivity: "W/(m·K)", u_source: "W/m³", u_density: "kg/m³", u_heat_capacity: "J/(kg·K)", u_viscosity: "Pa·s", u_speed: "m/s",
-    units: "Units are for coordinates in meters. Another system works too if all numbers use it.",
-    measured: "Sensors, if something is unknown", measured_note: "The conductivity or a heat flux can be found from measured temperatures. Write ? for the unknown number and load a CSV file with columns x, y, temperature (and z for a 3D shape).",
-    load_sensors: "Load sensors.csv", drop_sensors: "Remove the sensors", sensor_example: "Open an example with sensors", sensor_words: s => `${s.name}: ${s.count} measurements, from ${short(s.low)} to ${short(s.high)}.`,
+    u_conductivity: "W/(m·K)", u_source: "W/m³", u_density: "kg/m³", u_heat_capacity: "J/(kg·K)", u_viscosity: "Pa·s", u_speed: "m/s", u_velocity_x: "m/s", u_velocity_y: "m/s", u_temperature: "°C", u_flux: "W/m²", u_heat_flux: "W/m²", u_pressure: "Pa", u_vorticity: "1/s", u_length: "m",
+    units: "If your shape is drawn in millimeters, divide the coordinates in the file by 1000.",
+    measured: "Sensors, if something is unknown", measured_note: "The conductivity or a heat flux can be found from measured temperatures. Write ? for the unknown number and load a CSV file with columns x, y, temperature (and z for a 3D shape), coordinates in meters, temperature in °C.",
+    load_sensors: "Load sensors.csv", drop_sensors: "Remove the sensors", sensor_example: "Open an example with sensors", sensor_words: s => `${s.name}: ${s.count} measurements, from ${short(s.low)} to ${short(s.high)} °C.`,
     need_sensors: "The sign ? means the number is unknown. Load sensors.csv with measured temperatures.", need_unknown: "Sensors are loaded, but nothing is unknown. Write ? for the conductivity or a heat flux, or remove the sensors.",
-    found: f => `Found: ${f.name} ${short(f.value)}`, found_more: f => `A classical method gives ${short(f.classical)}. ` + (f.margin == null ? "At least 3 sensors are needed to tell how exact this is." : `The scatter of the sensors allows an error of about ±${short(+f.margin.toPrecision(2))}.`),
+    found: f => `Found: ${f.name} ${short(f.value)} ${T("u_" + f.kind)}`, found_more: f => `A classical method gives ${short(f.classical)} ${T("u_" + f.kind)}. ` + (f.margin == null ? "At least 3 sensors are needed to tell how exact this is." : `The scatter of the sensors allows an error of about ±${short(+f.margin.toPrecision(2))} ${T("u_" + f.kind)}.`),
     sensor_weight: "Weight of the sensors",
     more: "Advanced: neural network", more_note: "An empty field means the usual value, shown in gray.",
     quality: "Accuracy", fast: "quick, to try things out", normal: "usual", high: "high, several times longer",
     network: "Neural network", flow_network: "Network for the flow (and for the temperature, if left empty below)", second_network: "For the temperature only", second_note: "Fill in if the second network needs other settings.",
-    layers: "Hidden layers", neurons: "Neurons in a layer", points: "Training points", adam_steps: "Adam steps", lbfgs_steps: "L-BFGS steps", learning_rate: "Adam learning rate",
+    layers: "Hidden layers", neurons: "Neurons in a layer", points: "Training points", adam_steps: "Adam steps", lbfgs_steps: "L-BFGS steps", newton_steps: "Newton steps (main method for the flow)", learning_rate: "Adam learning rate",
     activation: "Activation", outline_weight: "Weight of the outline conditions", seed: "Attempt number", as_usual: "usual",
     go: "Calculate", empty: "Load a file with points or open a ready example. Your shape appears here, and the answer after the calculation.",
     stop: "Stop", stopped: "Calculation stopped", stopping: "Stopping",
     working: (n, of, p) => (of > 1 ? (n == 1 ? "Computing the flow" : "Computing the temperature") : "Computing") + `: ${p}%`, checking: "Checking the answer with a classical method",
     good: "You can trust this result", approximate: "The result is approximate", bad: "Do not trust this result",
     w_good: e => `Difference from the reference calculation: ${e}.`,
-    w_approximate: e => `Difference from the reference calculation: ${e}. For a better answer choose high accuracy or more L-BFGS steps.`,
-    w_bad: e => `Difference from the reference calculation: ${e}. Do not draw conclusions from this picture. Choose high accuracy, more L-BFGS steps or a slower flow, if there is one.`,
+    w_approximate: (e, steps) => `Difference from the reference calculation: ${e}. For a better answer choose high accuracy or more ${steps} steps.`,
+    w_bad: (e, steps) => `Difference from the reference calculation: ${e}. Do not draw conclusions from this picture. Choose high accuracy, more ${steps} steps or a slower flow, if there is one.`,
     parts: "Separately:", took: s => `The calculation took ${s}.`, sec: "s", min: "min", doubt: e => `The reference calculation itself may be off by about ${e}: add points to the file.`,
     unclear: "unknown, the numbers are too large", reynolds: r => `Reynolds number: ${r}.`,
-    show: "Show", both: "speed and temperature", s_speed: "speed", s_pressure: "pressure", s_temperature: "temperature", s_velocity_x: "velocity x", s_velocity_y: "velocity y",
+    show: "Quantity", both: "speed and temperature", newton: "Newton", s_speed: "speed", s_pressure: "pressure", s_temperature: "temperature", s_heat_flux: "heat flux", s_vorticity: "vorticity",
+    view: "View", v_solid: "3D shape you can turn", v_map: "smooth map", v_bands: "color bands", v_lines: "lines of equal value", v_arrows: "arrows", v_streams: "streamlines", v_streams_heat: "paths of the heat", v_line: "graph along a line", v_wall: "graph along a wall",
+    from: "From", to: "to", wall_group: "Wall", no_cut: "no cut", turn_note: "Turn it with the mouse, a finger or the arrow keys.",
+    looks: "Colors and scale", colors: "Colors", c_viridis: "blue to yellow", c_turbo: "rainbow, as in Ansys", c_coolwarm: "blue and red", c_gray: "shades of gray", levels: "How many bands or lines", low: "Scale from", high: "to", with_points: "Show points and mesh", by_itself: "auto", s_velocity_x: "velocity x", s_velocity_y: "velocity y",
     a_speed: "speed", a_velocity: "speed", a_pressure: "pressure", a_temperature: "temperature", a_velocity_x: "velocity x", a_velocity_y: "velocity y",
     cut: "Cut", ask: "Get the value here", save_answer: "Download the answer as CSV", save_picture: "Download the picture",
-    shape_words: s => `${s.name}: ${s.axes.length == 2 ? "flat" : "3D"} shape, ${s.points} points. Size: ${s.sizes}.`,
+    shape_words: s => `${s.name}: ${s.axes.length == 2 ? "flat" : "3D"} shape, ${s.points} points. Size: ${s.sizes} m.`,
     need_shape: "Load a shape or open the example first.", need_fields: "Fill in the fields marked in red.", need_choice: g => `Choose a condition for group "${g}".`,
     flat_only: "Flow can only be computed on flat shapes so far. Remove the column z or choose another task.", gone: "The program does not answer. Check that its window is open, or start it again.",
     p_shape: "Shape with groups of points", p_result: "Picture of the answer", stale: "You changed the input. The answer shown belongs to the earlier input."
@@ -261,6 +287,7 @@ const $ = id => document.getElementById(id);
 const COLORS = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b", "#e377c2", "#7f7f7f", "#bcbd22", "#17becf"];
 const FIELDS = { solid: ["conductivity", "source"], carried: ["conductivity", "density", "heat_capacity", "source"], flow: ["viscosity", "density", "conductivity", "heat_capacity"] };
 const NETWORK = ["layers", "neurons", "points", "adam_steps", "lbfgs_steps", "learning_rate", "activation", "outline_weight"];
+const shown = () => task == "flow" ? ["layers", "neurons", "points", "newton_steps", ...NETWORK.slice(3)] : NETWORK;
 const MOTION = ["wall", "speed", "outlet", "velocity_x", "velocity_y"], HEAT = ["temperature", "flux", "insulated"];
 const SILENT = ["wall", "outlet", "insulated", "in_file", ""];
 let language = (localStorage.getItem("easypinn-language") || (navigator.language.startsWith("ru") ? "ru" : "en"));
@@ -319,15 +346,15 @@ function drawTask() {
 }
 function drawNetwork() {
   const usual = START.usual.quality[$("quality").value];
-  const fill = (place, store, weights, names) => place.replaceChildren(...names.map(name => {
+  const fill = (place, store, weights, names, usual) => place.replaceChildren(...names.map(name => {
     const words = el("span", { textContent: T(name) });
     if (name == "activation") return el("label", {}, words, el("select", { onchange() { store[name] = this.value; touched(); } },
       option("", `${T("as_usual")} (${usual.activation})`, !store[name]), ...["tanh", "sin", "swish"].map(a => option(a, a, store[name] == a))));
     const before = name == "outline_weight" ? START.usual.outline_weight[weights] : name == "sensor_weight" ? START.usual.sensor_weight : name == "seed" ? 0 : usual[name];
     return el("label", {}, words, el("input", { type: "text", inputMode: "decimal", placeholder: before, value: store[name] || "", oninput() { store[name] = this.value; touched(); } }));
   }));
-  fill($("network"), net, task, [...NETWORK, ...(sensors && task != "flow" ? ["sensor_weight"] : []), "seed"]);
-  fill($("heat_network"), heatNet, "carried", NETWORK);
+  fill($("network"), net, task, [...shown(), ...(sensors && task != "flow" ? ["sensor_weight"] : []), "seed"], task == "flow" ? START.usual.flow_quality[$("quality").value] : usual);
+  fill($("heat_network"), heatNet, "carried", NETWORK, usual);
   // What is typed for the first network is the usual value for the second one.
   const inherit = () => [...$("heat_network").querySelectorAll("input")].forEach((box, i) => {
     const name = NETWORK.filter(n => n != "activation")[i];
@@ -356,7 +383,7 @@ function drawRows() {
       box.dataset.need = "yes";
       list.onchange = () => { it.kind = list.value; if (part == "motion" && it.kind == "outlet" && !now.heat.kind) { now.heat.kind = "insulated"; } touched(); drawRows(); };
       rows.push(el("tr", {}, el("td", { className: "name" }, ...(line ? [] : [el("span", { className: "dot", style: `background:${COLORS[index % 10]}` }), group.name])),
-        el("td", {}, list), el("td", {}, box)));
+        el("td", {}, list), el("td", {}, el("span", { className: "withunit" }, box, ...(box.hidden ? [] : [el("span", { className: "unit", textContent: T("u_" + it.kind) })])))));
     });
   });
   // Redrawing must not take the keyboard away from the list that was just used.
@@ -384,7 +411,7 @@ function takeConditions(found) {
 function takeShape(found) {
   shape = found; sensors = null; answered = null; job = null;
   for (const name of Object.keys(chosen)) delete chosen[name];
-  $("outcome").hidden = $("after").hidden = $("view").hidden = true;
+  $("outcome").hidden = $("after").hidden = $("view").hidden = $("turning").hidden = true;
   $("result_problem").textContent = $("problem").textContent = $("conditions_problem").textContent = "";
   drawShapeWords(); showShape();
 }
@@ -404,28 +431,130 @@ async function setPicture(path, given, words) {
 }
 const showShape = () => setPicture("/shape.png", { shape: shape.shape }, T("p_shape"));
 function showResult() {
-  const given = { job: answered.job };
-  if (answered.task == "flow" && $("what").value) given.what = $("what").value;
-  if (answered.shape.axes.length == 3) { given.axis = $("axis").value; given.value = cutPlace(); }
+  const kind = $("kind").value, solid = answered.shape.axes.length == 3;
+  const given = { job: answered.job, view: kind, colors: $("colors").value };
+  if ($("what").value && kind != "arrows") given.what = $("what").value;
+  for (const name of ["low", "high", "levels"]) if ($(name).value.trim()) given[name] = $(name).value;
+  if ($("with_points").checked) given.points = "yes";
+  if (kind == "wall") given.group = $("wall").value;
+  if (kind == "line") for (const box of $("line_line").querySelectorAll("input")) given[box.name] = box.value;
+  if (solid && kind != "line") { given.axis = $("axis").value || answered.thin; given.value = cutPlace(); }
+  $("result_problem").textContent = "";
+  $("turning").hidden = kind != "solid"; if (kind == "solid") { $("picture").hidden = true; return loadModel(given); }
   setPicture("/result.png", given, T("p_result"));
 }
-function cutPlace() { const i = answered.shape.axes.indexOf($("axis").value), low = answered.shape.low[i], high = answered.shape.high[i]; return low + (high - low) * (0.01 + 0.0098 * $("cut").value); }
+function cutPlace() { const i = answered.shape.axes.indexOf($("axis").value || answered.thin), low = answered.shape.low[i], high = answered.shape.high[i]; return low + (high - low) * (0.01 + 0.0098 * $("cut").value); }
+function refill(list, choices, first) {  // new words, the same choice if it is still there
+  const now = list.value, keep = choices.some(([value]) => value === now) && list.options.length ? now : first ?? choices[0][0];
+  list.replaceChildren(...choices.map(([value, words]) => option(value, words, value === keep)));
+}
 function drawView() {
-  const solid = answered.shape.axes.length == 3, flow = answered.task == "flow", now = $("what").value, axis = $("axis").value;
-  $("view").hidden = !solid && !flow; $("what_line").hidden = !flow; $("cut_line").hidden = !solid;
-  const names = ["speed", "pressure", ...(answered.heat ? ["temperature"] : []), "velocity_x", "velocity_y"];
-  $("what").replaceChildren(...(answered.heat ? [option("", T("both"), !now)] : []), ...names.map(name => option(name, T("s_" + name), name == now)));
-  $("axis").replaceChildren(...answered.shape.axes.map(a => option(a, a, a == axis)));
-  if (solid && !axis) { const sizes = answered.shape.high.map((h, i) => h - answered.shape.low[i]); $("axis").value = answered.shape.axes[sizes.indexOf(Math.min(...sizes))]; }
-  if (solid) $("cut_words").textContent = short(cutPlace());
-  $("place").replaceChildren(...answered.shape.axes.map((a, i) => el("label", {}, ` ${a} `, el("input", { type: "text", name: a, value: $("place").querySelector(`[name=${a}]`)?.value || short(answered.shape.middle[i]) }))));
+  const { axes, low, high, middle, groups } = answered.shape, solid = axes.length == 3, flow = answered.task == "flow", warm = !flow || answered.heat;
+  const sizes = high.map((h, i) => h - low[i]);
+  answered.thin = axes[sizes.indexOf(Math.min(...sizes))];
+  $("view").hidden = false;
+  refill($("kind"), (solid ? ["solid", "map", "bands", "lines", "line"] : ["map", "bands", "lines", "arrows", "streams", "line", "wall"])
+    .map(kind => [kind, T(kind == "streams" && !flow ? "v_streams_heat" : "v_" + kind)]));
+  const kind = $("kind").value, both = flow && answered.heat && ["map", "bands", "lines"].includes(kind);
+  // At a wall the speed is known: it is that of the wall.
+  refill($("what"), [...(both ? [["", T("both")]] : []),
+    ...[...(!flow ? [] : kind == "wall" ? ["pressure", "vorticity"] : ["speed", "pressure", "velocity_x", "velocity_y", "vorticity"]), ...(warm ? ["temperature", "heat_flux"] : [])].map(name => [name, T("s_" + name)])]);
+  refill($("axis"), [...axes.map(a => [a, a]), ...(kind == "solid" ? [["", T("no_cut")]] : [])], answered.thin);
+  refill($("wall"), groups.map(group => [group.name, group.name]), answered.wall);
+  refill($("colors"), ["viridis", "turbo", "coolwarm", "gray"].map(name => [name, T("c_" + name)]));
+  $("what_line").hidden = kind == "arrows";
+  $("wall_line").hidden = kind != "wall";
+  $("line_line").hidden = kind != "line";
+  $("cut_line").hidden = !solid || kind == "line";
+  $("cut").hidden = $("cut_words").hidden = !$("axis").value;
+  $("levels_line").hidden = !["bands", "lines"].includes(kind);
+  $("colors_line").hidden = ["line", "wall"].includes(kind);
+  $("points_line").hidden = ["line", "wall", "solid"].includes(kind);
+  for (const name of ["low", "high", "levels"]) $(name).placeholder = T("by_itself");
+  $("scale_unit").textContent = $("what").value ? T("u_" + (kind == "arrows" ? (flow ? "speed" : "heat_flux") : $("what").value)) : "";
+  $("cut_words").textContent = `${short(cutPlace())} ${T("u_length")}`;
+  const long = sizes.indexOf(Math.max(...sizes));
+  const boxes = (end, words, side) => [el("span", { className: "note", textContent: T(words) }), ...axes.map((a, i) => el("label", {}, ` ${a} `,
+    el("input", { type: "text", name: `${end}_${a}`, onchange: showResult, value: $("line_line").querySelector(`[name=${end}_${a}]`)?.value || short(i == long ? side[i] : middle[i]) }))), " "];
+  $("line_line").replaceChildren(...boxes("start", "from", low), ...boxes("end", "to", high), T("u_length"));
+  $("place").replaceChildren(...axes.map((a, i) => el("label", {}, ` ${a} `, el("input", { type: "text", name: a, value: $("place").querySelector(`[name=${a}]`)?.value || short(middle[i]) }))), ` ${T("u_length")} `);
+}
+
+// The solid shape is drawn here, so that it turns at once.
+let model = null; const turned = { turn: -0.95, tilt: 0.5 };
+async function loadModel(given) {
+  const turn = ++picture;
+  try {
+    const found = await (await call("/solid", given, undefined, "GET")).json();
+    if (turn != picture) return;
+    model = { ...found, open: !!$("axis").value }; $("empty").hidden = true; $("model").ariaLabel = T("p_result"); drawModel();
+  } catch (error) { if (turn == picture) $("result_problem").textContent = error.message; }
+}
+function drawModel() {
+  if (!model || $("turning").hidden) return;
+  const canvas = $("model"), dense = devicePixelRatio || 1, W = canvas.clientWidth, H = canvas.clientHeight, pen = canvas.getContext("2d");
+  canvas.width = W * dense; canvas.height = H * dense; pen.scale(dense, dense);
+  pen.fillStyle = "#fff"; pen.fillRect(0, 0, W, H); pen.lineJoin = "round";
+  const { nodes, faces, values, axis: k, at, low, high } = model, [c, s] = [Math.cos(turned.turn), Math.sin(turned.turn)], [ct, st] = [Math.cos(turned.tilt), Math.sin(turned.tilt)];
+  // To the right, up, and toward the eye.
+  const right = [-s, c, 0], up = [-st * c, -st * s, ct], eye = [ct * c, ct * s, st], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const sizes = [0, 1, 2].map(i => answered.shape.high[i] - answered.shape.low[i]), mid = [0, 1, 2].map(i => answered.shape.low[i] + sizes[i] / 2);
+  const bar = 118, top = model.warning[0] ? 34 : 14, scale = 0.92 * Math.min(W - bar, H - top) / Math.hypot(...sizes), X = (W - bar) / 2, Y = top + (H - top) / 2;
+  const put = p => { const q = [p[0] - mid[0], p[1] - mid[1], p[2] - mid[2]]; return [X + scale * dot(q, right), Y - scale * dot(q, up)]; };
+  const paint = v => { const at = Math.max(0, Math.min(63, Math.round(63 * (v - low) / (high - low)))); return `rgb(${model.colors[at]})`; };
+  const side = eye[k] >= 0 ? 1 : -1, behind = p => side * (at - p[k]);  // the half nearer to the eye is taken away
+  const pieces = [];
+  for (const face of faces) {
+    let corners = face.map(n => [...nodes[n], values[n]]);
+    if (model.open) {
+      const cut = [];
+      corners.forEach((a, i) => {
+        const b = corners[(i + 1) % 3], da = behind(a), db = behind(b);
+        if (da >= 0) cut.push(a);
+        if (da * db < 0) cut.push(a.map((v, j) => v + (b[j] - v) * da / (da - db)));
+      });
+      corners = cut;
+    }
+    if (corners.length < 3) continue;
+    const n = corners.length, sum = corners.reduce((a, b) => a.map((v, j) => v + b[j]));
+    pieces.push([dot(sum, eye) / n, corners, sum[3] / n]);
+  }
+  pieces.sort((a, b) => a[0] - b[0]);
+  const fill = (corners, v) => { pen.beginPath(); corners.forEach((p, i) => pen[i ? "lineTo" : "moveTo"](...put(p))); pen.closePath(); pen.fillStyle = pen.strokeStyle = paint(v); pen.fill(); pen.stroke(); };
+  pen.lineWidth = 0.7;
+  for (const [, corners, v] of pieces) fill(corners, v);
+  if (model.open) {  // all that is left lies behind the cut
+    const [i, j] = [0, 1, 2].filter(n => n != k), spot = (a, b) => { const p = [0, 0, 0]; p[k] = at; p[i] = model.across[a]; p[j] = model.up[b]; return p; };
+    for (let b = 0; b + 1 < model.up.length; b++) for (let a = 0; a + 1 < model.across.length; a++) {
+      const square = [[a, b], [a + 1, b], [a + 1, b + 1], [a, b + 1]].filter(([a, b]) => model.cut[b][a] != null);
+      if (square.length > 2) fill(square.map(q => spot(...q)), square.reduce((sum, [a, b]) => sum + model.cut[b][a], 0) / square.length);
+    }
+  }
+  pen.fillStyle = "#221a3a"; pen.font = "13px system-ui, sans-serif"; pen.textBaseline = "middle"; pen.lineWidth = 1.5; pen.strokeStyle = "#221a3a";
+  ["x", "y", "z"].forEach((name, n) => { const [a, b] = [34 * right[n], -34 * up[n]]; pen.beginPath(); pen.moveTo(48, H - 48); pen.lineTo(48 + a, H - 48 + b); pen.stroke(); pen.fillText(name, 45 + 1.3 * a, H - 48 + 1.3 * b); });
+  const long = Math.min(300, H - 90), x = W - 92, y = (H - long) / 2 + 10;
+  model.colors.forEach((color, n) => { pen.fillStyle = `rgb(${color})`; pen.fillRect(x, y + long * (1 - (n + 1) / 64), 16, long / 64 + 0.6); });
+  pen.fillStyle = "#221a3a";
+  for (let n = 0; n <= 5; n++) pen.fillText(short(+(low + (high - low) * n / 5).toPrecision(3)), x + 22, y + long * (1 - n / 5));
+  pen.textAlign = "right"; pen.fillText(model.label, W - 10, y - 18);
+  pen.textAlign = "center"; pen.fillStyle = model.warning[1]; pen.fillText(model.warning[0], (W - bar) / 2, 16); pen.textAlign = "left";
+}
+{
+  const canvas = $("model"); let from = null, waiting = false;
+  const redraw = () => { if (!waiting) { waiting = true; requestAnimationFrame(() => { waiting = false; drawModel(); }); } };
+  const turn = (a, b) => { turned.turn -= a; turned.tilt = Math.max(-1.55, Math.min(1.55, turned.tilt + b)); redraw(); };
+  canvas.onpointerdown = event => { from = [event.clientX, event.clientY]; canvas.setPointerCapture(event.pointerId); };
+  canvas.onpointermove = event => { if (from) { turn((event.clientX - from[0]) / 130, (event.clientY - from[1]) / 130); from = [event.clientX, event.clientY]; } };
+  canvas.onpointerup = canvas.onpointercancel = () => from = null;
+  canvas.onkeydown = event => { const step = { ArrowLeft: [-.12, 0], ArrowRight: [.12, 0], ArrowUp: [0, -.12], ArrowDown: [0, .12] }[event.key]; if (step) { event.preventDefault(); turn(...step); } };
+  addEventListener("resize", redraw);
 }
 function drawOutcome() {
   const r = answered.report;
   $("outcome").hidden = $("after").hidden = false;
   $("verdict").textContent = T(r.status); $("verdict").className = "verdict " + r.status;
   $("found_words").textContent = r.found ? T("found", r.found) : "";
-  const words = [...(r.found ? [T("found_more", r.found)] : []), T("w_" + r.status, percent(r.error))], parts = Object.entries(r.errors);
+  const words = [...(r.found ? [T("found_more", r.found)] : []), T("w_" + r.status, percent(r.error), answered.task == "flow" ? T("newton") : "L-BFGS")], parts = Object.entries(r.errors);
   if (parts.length) words.push(T("parts") + " " + parts.map(([name, e]) => `${T("a_" + name)} ${percent(e)}`).join(", ") + ".");
   if (answered.reynolds) words.push(T("reynolds", short(+answered.reynolds.toPrecision(3))));
   if (r.doubt > 0.01) words.push(T("doubt", percent(r.doubt)));
@@ -482,19 +611,21 @@ function save(blob, name) { const link = el("a", { href: URL.createObjectURL(blo
 $("heat").onchange = () => { touched(); drawTask(); };
 $("quality").onchange = () => { typed.quality = $("quality").value; touched(); drawNetwork(); };
 $("language").onclick = () => { language = language == "ru" ? "en" : "ru"; localStorage.setItem("easypinn-language", language); drawWords(); };
-$("what").onchange = showResult;
-$("axis").onchange = $("cut").onchange = () => { $("cut_words").textContent = short(cutPlace()); showResult(); };
-$("cut").oninput = () => $("cut_words").textContent = short(cutPlace());
+const again = () => { drawView(); showResult(); };
+// A scale typed for one quantity makes no sense for another.
+$("what").onchange = $("kind").onchange = () => { $("low").value = $("high").value = ""; again(); };
+for (const name of ["axis", "cut", "wall", "colors", "levels", "low", "high", "with_points"]) $(name).onchange = again;
+$("cut").oninput = () => $("cut_words").textContent = `${short(cutPlace())} ${T("u_length")}`;
 $("ask").onclick = async () => {
   try {
     const place = Object.fromEntries([...$("place").querySelectorAll("input")].map(box => [box.name, box.value]));
     const { values } = await send("/value", { job: answered.job }, JSON.stringify(place));
-    $("told").className = ""; $("told").textContent = Object.entries(values).map(([name, value]) => `${T("a_" + name)}: ${short(value)}`).join("; ");
+    $("told").className = ""; $("told").textContent = Object.entries(values).map(([name, value]) => `${T("a_" + name)}: ${short(value)} ${T("u_" + name)}`).join("; ");
   } catch (error) { $("told").className = "bad"; $("told").textContent = error.message; }
 };
 $("place").addEventListener("keydown", event => { if (event.key == "Enter") $("ask").click(); });
 $("save_answer").onclick = async () => { try { save(await (await call("/answer.csv", { job: answered.job }, undefined, "GET")).blob(), "answer.csv"); } catch (error) { $("result_problem").textContent = error.message; } };
-$("save_picture").onclick = async () => save(await (await fetch($("picture").src)).blob(), "picture.png");
+$("save_picture").onclick = async () => save($("kind").value == "solid" ? await new Promise(done => $("model").toBlob(done)) : await (await fetch($("picture").src)).blob(), "picture.png");
 $("stop").onclick = () => { $("stop").disabled = true; $("working_words").textContent = T("stopping"); if (job) send("/stop", { job }).catch(() => {}); };
 
 $("form").onsubmit = async event => {
@@ -511,9 +642,9 @@ $("form").onsubmit = async event => {
     const unknown = task != "flow" && (typed[task].conductivity.trim() == "?" || rows.some(row => row.value == "?"));
     if (unknown && !sensors) throw new Error(T("need_sensors"));
     if (sensors && task != "flow" && !unknown) throw new Error(T("need_unknown"));
-    const { seed, sensor_weight, ...settings } = net, warm = task == "flow" && $("heat").checked;
+    const { seed, sensor_weight } = net, settings = Object.fromEntries(shown().map(name => [name, net[name] || ""])), warm = task == "flow" && $("heat").checked;
     const order = { shape: shape.shape, task, fields: typed[task], conditions: rows, heat: warm, quality: $("quality").value, seed, sensors: unknown ? sensors.sensors : null, settings: unknown ? { ...settings, sensor_weight } : settings, heat_settings: heatNet };
-    asked = { shape, task, heat: warm };
+    asked = { shape, task, heat: warm, wall: rows.findLast(row => row.type == "wall")?.group };
     busy(true);
     const begun = await send("/solve", {}, JSON.stringify(order));
     job = begun.job; Object.assign(asked, { job, reynolds: begun.reynolds });
@@ -525,7 +656,7 @@ function busy(on) {
   $("stop").disabled = false;
   if (on) {
     answered = null; $("told").textContent = $("result_problem").textContent = ""; $("filled").style.clipPath = ""; $("working_words").textContent = T("working", 1, asked.heat ? 2 : 1, 0);
-    $("outcome").hidden = $("after").hidden = $("view").hidden = true; showShape();
+    $("outcome").hidden = $("after").hidden = $("view").hidden = $("turning").hidden = true; showShape();
     if (innerWidth <= 960) $("working").scrollIntoView();
   }
 }
@@ -540,7 +671,8 @@ async function follow() {
       continue;
     }
     busy(false);
-    if (r.state == "done") { answered = { ...asked, report: r }; $("what").value = ""; drawOutcome(); drawView(); showResult(); if (innerWidth <= 960) $("outcome").scrollIntoView(); }
+    if (r.state == "done") { answered = { ...asked, report: r }; for (const name of ["kind", "what", "axis", "wall"]) $(name).replaceChildren();
+      $("line_line").replaceChildren(); $("low").value = $("high").value = $("levels").value = ""; drawOutcome(); drawView(); showResult(); if (innerWidth <= 960) $("outcome").scrollIntoView(); }
     else $("problem").textContent = r.state == "stopped" ? T("stopped") : r.message;
     return;
   }

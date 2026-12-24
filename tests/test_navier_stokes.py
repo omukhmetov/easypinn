@@ -1,11 +1,15 @@
 """The flow itself: velocity and pressure, and the heat it carries."""
 
+from dataclasses import replace
+
 import matplotlib
 
 matplotlib.use("Agg")
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pytest
+import torch
 
 from easypinn import EasyPinnError, FlowShape, Geometry, make_channel_template, make_flow_template, mesh
 from easypinn.fluid import solve_flow
@@ -69,7 +73,7 @@ def test_hot_pipe_from_files(pipe, tmp_path):
     problem = FlowShape(pipe / "points.csv", pipe / "conditions.csv", viscosity=0.1, conductivity=0.1)
     result = problem.solve(quality="fast", quiet=True, heat={"neurons": 28})
     assert set(result.errors) == {"velocity", "pressure", "temperature"}
-    assert result.error == max(result.errors.values()) and result.errors["velocity"] < 0.12
+    assert result.error == max(result.errors.values()) and result.errors["velocity"] < 0.03
     assert result.errors["temperature"] < 0.1
     before, after = result.at(0.4, 0.5), result.at(1.5, 0.5)
     assert before["temperature"] < after["temperature"]
@@ -96,10 +100,95 @@ def test_hot_pipe_from_files(pipe, tmp_path):
 def test_closed_box_with_sliding_lid(channel):
     boundary = {"walls": {"wall": True}, "inlet": {"velocity_y": "(1-4*y^2)^2"}, "outlet": {"wall": True}}
     problem = FlowShape(channel, boundary, viscosity=0.2)
-    velocity, pressure, _, _ = problem._reference()
+    velocity, pressure, *_ = problem._reference()
     assert np.isfinite(pressure).all() and np.abs(velocity[:, 0]).max() > 0.05
-    result = problem.solve(quality="fast", quiet=True, lbfgs_steps=30, adam_steps=5)
-    assert np.isfinite(result.error)
+    result = problem.solve(quality="fast", quiet=True)
+    assert result.errors["velocity"] < 0.02
+
+
+def test_each_optimizer_can_train_the_flow_alone(channel):
+    problem = FlowShape(channel, CHANNEL, viscosity=0.5)
+    small = {"layers": 1, "neurons": 8, "points": 60}
+    for steps in ({"adam_steps": 5}, {"lbfgs_steps": 5}, {"newton_steps": 3}):
+        only = {"adam_steps": 0, "lbfgs_steps": 0, "newton_steps": 0, **steps}
+        assert np.isfinite(problem.solve("fast", quiet=True, **small, **only).error)
+    with pytest.raises(EasyPinnError, match="cannot all be 0"):
+        problem.solve(newton_steps=0)
+
+
+def test_copies_of_the_weights_give_the_same_answer():
+    """Newton's steps see the same network, and the right slopes of every miss."""
+    from easypinn.training import FLOW_QUALITY, Network, _Separate, _slopes
+
+    torch.manual_seed(0)
+    network = Network(replace(FLOW_QUALITY["fast"], layers=2, neurons=5), (1.0, 1.5), 2)
+    torch.nn.init.normal_(network.layers[-1].weight)
+    x, y = torch.rand(2, 7, dtype=torch.float64)
+    for one, other in zip(network.with_third_derivatives(x, y), _Separate(network).with_third_derivatives(x, y)):
+        assert torch.allclose(one, other, atol=1e-12)
+
+    def rows(net, share):
+        h, d = net.with_third_derivatives(x, y)
+        return [torch.stack([d[8, :, 0] * h[:, 1], d[3, :, 0]])]
+
+    miss, slopes = _slopes(network, rows, 1.0)
+    parameters = list(network.parameters())
+    wanted = torch.autograd.grad(rows(network, 1.0)[0][0, 4], parameters)
+    assert torch.allclose(slopes[4], torch.cat([part.reshape(-1) for part in wanted]))
+    assert miss[4] == pytest.approx(rows(network, 1.0)[0][0, 4].item())
+
+
+@pytest.fixture(scope="module")
+def warm_channel(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("warm")
+    make_channel_template(folder)
+    boundary = {"inlet": {"speed": "1.5*(1-4*y^2)", "temperature": 20}, "walls": {"temperature": 60},
+                "outlet": {"outlet": True}}
+    problem = FlowShape(folder / "points.csv", boundary, viscosity=0.5, conductivity=1)
+    return problem.solve(quality="fast", quiet=True)
+
+
+def test_vorticity_and_heat_flux_against_exact_values(warm_channel):
+    y = np.linspace(-0.4, 0.4, 9)
+    assert warm_channel._field("vorticity", np.full(9, 2.0), y) == pytest.approx(12 * y, abs=0.15)
+    step = 1e-4
+    found = [warm_channel.at(1 + a, 0.3 + b)["temperature"] for a, b in ((-step, 0), (step, 0), (0, -step), (0, step))]
+    slope = np.hypot(found[1] - found[0], found[3] - found[2]) / 2 / step
+    assert warm_channel._field("heat_flux", 1.0, 0.3) == pytest.approx(slope, rel=1e-3)
+
+
+@pytest.mark.parametrize("options", [
+    {}, {"view": "bands", "levels": 6, "colors": "turbo", "points": True}, {"view": "lines", "what": "vorticity", "units": True},
+    {"view": "arrows"}, {"view": "streams"}, {"view": "line", "start": (0, 0), "end": (3, 0.2), "what": "velocity_y"},
+    {"view": "line"}, {"view": "wall", "group": "walls", "what": "heat_flux", "low": -5, "high": 100},
+])
+def test_every_view_can_be_drawn(warm_channel, options):
+    figure = warm_channel.plot(**options)
+    assert figure.axes
+    plt.close(figure)
+
+
+def test_graph_shows_the_right_numbers(warm_channel):
+    figure = warm_channel.plot(view="line", start=(1, -0.5), end=(1, 0.5), units=True)
+    along, speed = figure.axes[0].lines[0].get_data()
+    middle = np.isfinite(speed)
+    assert speed[middle] == pytest.approx(1.5 * (1 - 4 * (along[middle] - 0.5) ** 2), abs=0.03)
+    assert figure.axes[0].get_ylabel() == "speed, m/s"
+    figure = warm_channel.plot(view="wall", what="pressure", group="walls")
+    assert len(figure.axes[0].lines) == 2  # two walls that do not touch
+    along, pressure = figure.axes[0].lines[0].get_data()
+    assert abs(np.polyfit(along, pressure, 1)[0]) == pytest.approx(6, rel=0.05)
+    plt.close("all")
+
+
+@pytest.mark.parametrize("options, message", [
+    ({"view": "movie"}, "unknown value"), ({"colors": "jet"}, "unknown value"), ({"levels": 1}, "whole number from 2"),
+    ({"low": 5, "high": 1}, "low must be less"), ({"view": "line", "start": (0, 0), "end": (0, 0)}, "two different points"),
+    ({"view": "line", "start": (0, 5), "end": (1, 5)}, "does not touch"), ({"view": "wall", "group": "roof"}, "no group"),
+])
+def test_mistakes_in_views_are_explained(warm_channel, options, message):
+    with pytest.raises(EasyPinnError, match=message):
+        warm_channel.plot(**options)
 
 
 def test_corners_and_speed_direction(channel):

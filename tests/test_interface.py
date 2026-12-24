@@ -42,7 +42,7 @@ def heat(**changes):
     (lambda: heat().solve(activation="relu"), "You can use: tanh, sin, swish"),
     (lambda: heat().solve(outline_weight=5), "Unknown setting outline_weight"),
     (lambda: heat().solve(learning_rate=0), "learning_rate must be greater than zero"),
-    (lambda: heat().solve(adam_steps=0, lbfgs_steps=0), "cannot both be 0"),
+    (lambda: heat().solve(adam_steps=0, lbfgs_steps=0), "cannot all be 0"),
     (lambda: Poisson2D(width=1, height=1, source=1, edges=0, conductivity=0), "conductivity must be greater"),
 ])
 def test_mistakes_are_explained(make, words):
@@ -103,7 +103,7 @@ def test_constant_problem():
 
 def test_network_can_be_set_by_hand(capsys):
     heat().solve(quality="fast", layers=2, neurons=11, points=50, adam_steps=3, lbfgs_steps=0, learning_rate=0.01, activation="sin")
-    assert "2 layers of 11 neurons (sin), 50 points, Adam 3 steps, L-BFGS 0 steps" in capsys.readouterr().out
+    assert "2 layers of 11 neurons (sin), 50 points, Adam 3 steps..." in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("name", ACTIVATIONS)

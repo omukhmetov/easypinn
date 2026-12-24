@@ -29,6 +29,7 @@ class Problem:
     _extra_settings = {}  # settings of solve() that only this problem has
     _reference_doubt = 0.0  # how inexact the classical solver itself may be
     _quantity = "temperature"
+    _quality = None  # usual settings, if not the common ones
     _unknowns = 0  # numbers to find from measurements
     _found_error = 0.0  # how far the found number is from the classical estimate
 
@@ -45,7 +46,7 @@ class Problem:
         """
         settings, extra = self._read_settings(quality, network_settings)
         if not quiet:
-            print(text("solving", name=type(self).__name__, **asdict(settings)), flush=True)
+            print(self._announce(settings), flush=True)
         network = train(partial(self._make_residual, **extra), settings, seed, self._waviness,
                         unknowns=self._unknowns)
         self = self._settle(network)
@@ -63,6 +64,12 @@ class Problem:
                 print(text("rough_reference", error=percent(self._reference_doubt)))
         return result
 
+    def _announce(self, settings):
+        given = asdict(settings)
+        steps = [(name, given[f"{name}_steps"]) for name in ("adam", "lbfgs", "newton")]
+        steps = ", ".join(text(f"steps_{name}", count=count) for name, count in steps if count)
+        return text("solving", name=type(self).__name__, steps=steps, **given)
+
     def _settle(self, network):
         """The problem with the numbers that training has found put in."""
         return self
@@ -71,11 +78,11 @@ class Problem:
         extra = {}
         for name, usual in self._extra_settings.items():
             extra[name] = number(name, network_settings.pop(name, usual), positive=True)
-        known = [item.name for item in fields(Settings)] + list(extra)
+        known = [item.name for item in fields(Settings) if self._quality or item.name != "newton_steps"] + list(extra)
         for name in network_settings:
             if name not in known:
                 fail("unknown_setting", name=name, known=", ".join(known))
-        settings = settings_for(quality, network_settings)
+        settings = settings_for(quality, network_settings, self._quality)
         return settings, extra
 
     def _answer(self, network, first, second):

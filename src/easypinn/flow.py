@@ -1,12 +1,12 @@
 """FlowShape: steady flow of a fluid through a flat shape from CSV files, with heat."""
 
 import math
-from dataclasses import asdict
 from functools import partial
 from pathlib import Path
 
 import numpy as np
 import torch
+from scipy.spatial import cKDTree
 
 from . import mesh
 from .fluid import solve_flow
@@ -17,7 +17,7 @@ from .problem import Problem
 from .result import FlowResult, percent, relative_error
 from .shape import COLUMNS, Flux, PoissonShape
 from .tables import Table
-from .training import train
+from .training import FLOW_QUALITY, train
 
 _TYPES = {
     "speed": "speed", "скорость": "speed",
@@ -88,10 +88,11 @@ class FlowShape(Problem):
 
     _hints = ("hint_slower",)
     _result_type = FlowResult
+    _quality = FLOW_QUALITY
     # How much more a miss on the outline counts than one in the balance of forces.
     # Unlike in PoissonShape it is the same all the time: a weak start lets the
     # fluid leak through obstacles, and training never recovers from that.
-    _extra_settings = {"outline_weight": 10.0}
+    _extra_settings = {"outline_weight": 3.0}
 
     def __init__(self, geometry, boundary=None, viscosity=None, density=1, conductivity=None, heat_capacity=1):
         self.geometry = shape = geometry if isinstance(geometry, Geometry) else Geometry(geometry)
@@ -148,35 +149,39 @@ class FlowShape(Problem):
         """Train one network for the flow and, if temperatures are given, one for the heat.
 
         The settings are the same as for the other problems and go to both networks.
-        outline_weight (how much more the conditions count than the equation) goes to
-        the flow. heat={"neurons": 40, "outline_weight": 40} sets the second network apart.
+        Two go to the flow only: newton_steps, how many steps of its main optimizer,
+        and outline_weight, how much more the conditions count than the equation. heat={"neurons": 40, "outline_weight": 40} sets the second network apart.
         """
         manual = dict(network_settings)
         settings, extra = self._read_settings(quality, manual)
-        shared = {name: value for name, value in network_settings.items() if name not in self._extra_settings}
+        shared = {name: value for name, value in network_settings.items() if name not in ("outline_weight", "newton_steps")}
         if heat is not None and not isinstance(heat, dict):
             fail("heat_settings")
         if self._heat:
             # Look for mistakes now, not after the first network is trained.
             self._heat_problem((0, 0))._read_settings(quality, shared | (heat or {}))
         if not quiet:
-            print(text("solving", name=type(self).__name__, **asdict(settings)), flush=True)
+            print(self._announce(settings), flush=True)
         reference = self._reference()
-        network = train(partial(self._make_residual, **extra), settings, seed, self._waviness, outputs=2)
-        velocity, pressure, nodes, corners = reference
+        network = train(partial(self._make_residual, **extra), settings, seed, self._waviness, outputs=2,
+                        begin=self._begin)
+        velocity, pressure, nodes, corners, used = reference
         shift = 0.0
         if self._closed:  # only differences of pressure mean anything here
-            shift = float(self._answer(network, *_tensor(nodes[:corners].T))[2].mean())
-            pressure = pressure - pressure.mean()
+            shift = float(self._answer(network, *_tensor(nodes[used].T))[2].mean())
+            pressure = pressure - pressure[used].mean()
 
         def flow(*place):
             u, v, p = self._answer(network, *place)
             return u, v, p - shift
 
         found = torch.stack(flow(*_tensor(nodes.T))).numpy()
+        # A point too close to the outline belongs to no cell: nothing is known there.
+        real = np.concatenate([used, np.arange(corners, len(nodes))])
+        miss = ((found[:2].T - velocity)[real] ** 2).sum(1).mean()
         errors = {
-            "velocity": float(np.sqrt(((found[:2].T - velocity) ** 2).sum(1).mean() / (velocity**2).sum(1).mean())),
-            "pressure": relative_error(found[2, :corners], pressure),
+            "velocity": float(np.sqrt(miss / (velocity[real] ** 2).sum(1).mean())),
+            "pressure": relative_error(found[2, used], pressure[used]),
         }
         warm = None
         if self._heat:
@@ -296,55 +301,84 @@ class FlowShape(Problem):
         v = -slope_x[:, 0] * self._speed * self._width / self._extent[0]
         return u, v, now[:, 1] * self._pressure
 
+    def _begin(self, network):
+        """Set the first layer: every neuron bends at a random point of the cloud.
+
+        It bends as sharply as the file has points there, or less. So the network
+        sees small details from the start where the user has put many points.
+        """
+        shape, layer = self.geometry, network.layers[0]
+        count = layer.out_features
+        near = cKDTree(shape.nodes).query(shape.nodes, k=5)[0][:, 1:].mean(1)
+        chance = torch.rand(3, count, dtype=DTYPE).numpy()
+        at = (chance[0] * len(shape.nodes)).astype(int)
+        size = np.exp(np.log(2 * near[at]) * (1 - chance[1]) + np.log(shape.size / 2) * chance[1])
+        slope = np.stack([np.cos(2 * np.pi * chance[2]), np.sin(2 * np.pi * chance[2])], 1) / size[:, None]
+        shift = (slope * (self._origin + self._extent / 2 - shape.nodes[at])).sum(1)
+        with torch.no_grad():
+            layer.weight.copy_(_tensor(slope * self._extent / 2) / network.stretch)
+            layer.bias.copy_(_tensor(shift))
+
     def _make_residual(self, *unit, outline_weight):
         shape, width = self.geometry, self._width
-        inside = self._to_unit(*_tensor(shape.spread(*unit).T))
+        # Half of the points go where the file has many: near thin and round bodies.
+        chosen = shape.spread(*unit, follow=0.5)
+        inside = self._to_unit(*_tensor(chosen.T))
         ratio = (width / self._extent).tolist()
 
         ends = shape.nodes[shape.faces]
         places = ends[:, None, 0] * (1 - _ON_EDGE)[:, None] + ends[:, None, 1] * _ON_EDGE[:, None]
         held = self._to_unit(*_tensor(places[self._held].reshape(-1, 2).T))
-        wanted = _tensor(np.einsum("kei,kq->eqi", self._edge_values, _PARABOLA).reshape(-1, 2)) / self._speed
+        wanted = _tensor(np.einsum("kei,kq->eqi", self._edge_values, _PARABOLA).reshape(-1, 2)).T / self._speed
         free = normal = None
         if len(self._open):
             free = self._to_unit(*_tensor(places[self._open].reshape(-1, 2).T))
             normal = _tensor(np.repeat(shape.normals[self._open], len(_ON_EDGE), axis=0).T)
 
+        # Friction is enormous in the thin layer at a sharp nose. Counted in full,
+        # it would take all the attention from the rest of the shape.
+        far = _distance(chosen, ends)
+        weight = far / (far + 0.3 * width)
+        weight = _tensor(weight / np.sqrt((weight**2).mean()))
+
         # Everything is measured in the usual speed, width and force.
         inertia = self.density * self._speed**2 / self._force
         friction = self.viscosity * self._speed / self._width / self._force
         press = self._pressure / self._force
-        step_x, step_y = x, y = ratio
+        x, y = ratio
         scales = _tensor([x, y, x * x, x * y, y * y, x**3, x * x * y, x * y * y, y**3])[:, None, None]
 
-        def residual(network, stage):
+        def rows(network, share):
             s = network.with_third_derivatives(*inside)[1] * scales
             f, p = s[..., 0], s[..., 1]
-            u, v = f[1], -f[0]
-            forces = torch.cat([
-                inertia * (u * f[3] + v * f[4]) + press * p[0] - friction * (f[6] + f[8]),
-                -inertia * (u * f[2] + v * f[3]) + press * p[1] + friction * (f[5] + f[7]),
+            u, v, heavy = f[1], -f[0], inertia * share
+            forces = torch.stack([
+                heavy * (u * f[3] + v * f[4]) + press * p[0] - friction * (f[6] + f[8]),
+                -heavy * (u * f[2] + v * f[3]) + press * p[1] + friction * (f[5] + f[7]),
             ])
-            _, b, a = network.with_derivatives(*held)[:3]
-            parts = [
-                forces * math.sqrt(2),
-                outline_weight * math.sqrt(2) * (torch.stack([a[:, 0] * step_y, -b[:, 0] * step_x], 1) - wanted).reshape(-1),
-            ]
+            s = (network.with_third_derivatives(*held)[1] * scales)[..., 0]
+            moves = torch.stack([s[1], -s[0]]) - wanted
+            parts = [weight * forces / math.sqrt(len(weight)), outline_weight * moves / math.sqrt(moves.shape[1])]
             if free:
                 # Where the fluid leaves, nothing pushes or drags it from outside.
                 now, s = network.with_third_derivatives(*free)
                 s = (s * scales)[..., 0]
                 drag = torch.stack([s[3] * normal[0] + s[4] * normal[1], -s[2] * normal[0] - s[3] * normal[1]])
-                parts.append(outline_weight * (friction * drag - press * now[:, 1] * normal).reshape(-1))
+                parts.append(outline_weight * (friction * drag - press * now[:, 1] * normal) / math.sqrt(normal.numel()))
             else:
-                parts.append(press * network(*inside)[:, 1].mean()[None])
-            total = sum(len(part) for part in parts)
-            return torch.cat([part * math.sqrt(total / len(part)) for part in parts])
+                level = network.with_third_derivatives(*(part[:1] for part in inside))[0]
+                parts.append(press * level[:, 1][None])
+            return parts
 
+        def residual(network, stage):
+            misses = torch.cat([part.reshape(-1) for part in rows(network, 1.0)])
+            return misses * math.sqrt(len(misses))
+
+        residual.rows = rows
         return residual
 
     def _reference(self):
-        """Classical answer: velocity at nodes and side middles, pressure at nodes."""
+        """Classical answer: velocity at nodes and side middles, pressure at nodes that are in use."""
         nodes, cells = self.geometry.nodes, self.geometry.cells
         faces, values = self.geometry.faces[self._held], self._edge_values
         coarse = None
@@ -378,7 +412,18 @@ class FlowShape(Problem):
             ], axis=1)
             faces = np.concatenate([np.stack([faces[:, 0], between], 1), np.stack([between, faces[:, 1]], 1)])
             nodes, cells, _ = mesh.refine(nodes, cells)
-        return velocity, pressure, every, count
+        return velocity, pressure, every, count, np.unique(cells)
+
+
+def _distance(places, edges):
+    """From each place to the nearest of the edges."""
+    start, along = edges[:, 0], edges[:, 1] - edges[:, 0]
+    out = np.empty(len(places))
+    for part in np.array_split(np.arange(len(places)), len(places) // 500 + 1):
+        away = places[part, None] - start
+        share = np.clip((away * along).sum(2) / (along**2).sum(1), 0, 1)
+        out[part] = np.linalg.norm(away - share[..., None] * along, axis=2).min(1)
+    return out
 
 
 def _values(name, function, places):

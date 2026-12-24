@@ -6,6 +6,7 @@ import threading
 import time
 from urllib.parse import urlencode
 
+import numpy as np
 import pytest
 
 from easypinn import set_language
@@ -43,6 +44,8 @@ class Page:
         rows = [{"group": group, "type": kind, "value": value}
                 for group, kinds in example["conditions"].items() for kind, value in kinds.items()]
         small = {"layers": "2", "neurons": "8", "points": "100", "adam_steps": "5", "lbfgs_steps": "10"}
+        if task == "flow":
+            small["newton_steps"] = "3"
         return example, {"shape": example["shape"], "task": task, "fields": example["fields"], "conditions": rows,
                          "heat": True, "quality": "fast", "settings": small, **changes}
 
@@ -74,6 +77,14 @@ def test_example_from_start_to_answer(page, task):
     assert report["state"] == "done" and report["status"] in ("good", "approximate", "bad")
     assert report["networks"] == report["network"] == (2 if task == "flow" else 1)
     assert page.get("/result.png", job=job).startswith(b"\x89PNG")
+    for view in ("bands", "line") if len(example["axes"]) == 3 else ("streams", "wall"):
+        ends = {f"{end}_{axis}": example[side][n] for end, side in (("start", "low"), ("end", "middle"))
+                for n, axis in enumerate(example["axes"])}
+        assert page.get("/result.png", job=job, view=view, colors="turbo", low="", levels="", **ends).startswith(b"\x89PNG")
+    if len(example["axes"]) == 3:
+        model = json.loads(page.get("/solid", job=job, what="temperature", axis="z", value=example["middle"][2]))
+        assert len(model["nodes"]) == len(model["values"]) and "°C" in model["label"] and len(model["cut"]) == 70
+        assert np.max(model["faces"]) == len(model["nodes"]) - 1
     header = page.get("/answer.csv", job=job).decode().splitlines()[0]
     assert header.startswith("x,y")
     place = dict(zip(example["axes"], map(str, example["middle"])))
@@ -84,7 +95,7 @@ def test_settings_reach_the_networks(page):
     _, order = page.order("flow", heat_settings={"neurons": "9", "activation": "sin"}, seed="3")
     page.finish(page.post("/solve", order)["job"])
     options = page.server.workshop._job._options
-    assert options["neurons"] == 8 and options["seed"] == 3
+    assert options["neurons"] == 8 and options["newton_steps"] == 3 and options["seed"] == 3
     assert options["heat"] == {"neurons": 9, "activation": "sin"}
 
 
@@ -136,7 +147,7 @@ def test_unknown_conductivity_on_the_page(page):
     order |= {"sensors": example["measured"]["sensors"], "settings": {"lbfgs_steps": "500", "sensor_weight": "25"}}
     report = page.finish(page.post("/solve", order)["job"])
     assert report["state"] == "done", report
-    assert report["found"]["name"] == "thermal conductivity"
+    assert report["found"]["name"] == "thermal conductivity" and report["found"]["kind"] == "conductivity"
     assert report["found"]["classical"] == pytest.approx(50, rel=0.05)
     assert "needed" in page.post("/solve", order | {"sensors": None}, status=400)["problem"]
     assert b"temperature" in page.get("/example", task="sensors", file="sensors.csv")
