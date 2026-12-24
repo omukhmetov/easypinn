@@ -13,4 +13,4 @@ __all__ = [
     "make_template", "make_channel_template", "make_flow_template", "make_sensor_template",
     "set_language", "EasyPinnError",
 ]
-__version__ = "0.8.0.dev0"
+__version__ = "0.9.0.dev0"

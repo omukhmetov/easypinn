@@ -23,10 +23,11 @@ from urllib.parse import parse_qs, urlsplit
 from .flow import FlowShape, read_flow_conditions
 from .geometry import Geometry
 from .messages import EasyPinnError, fail, set_language, text
+from .placing import Placing
 from .result import COLORS
 from .shape import SENSOR_WEIGHT, Flux, PoissonShape, read_conditions, read_sensors
 from .template import make_channel_template, make_flow_template, make_sensor_template, make_template
-from .training import FLOW_QUALITY, QUALITY, watching
+from .training import FLOW_QUALITY, QUALITY, sample, settings_for, watching
 
 _LIMIT = 50  # megabytes in one request
 _WHOLE = ("layers", "neurons", "points", "adam_steps", "lbfgs_steps", "newton_steps")
@@ -220,7 +221,7 @@ class Workshop:
     def start(self, order):
         problem = self._problem(order)
         options = {"quality": order["quality"], "seed": int(_number("seed", order.get("seed") or "0"))}
-        options |= _settings(order.get("settings", {}))
+        options |= _settings(order.get("settings", {})) | _placing(order.get("placing", {}))
         networks = 1
         if order["task"] == "flow" and order.get("heat"):
             options["heat"], networks = _settings(order.get("heat_settings", {})), 2
@@ -267,6 +268,18 @@ class Workshop:
 
         shape = self._shape(key)
         return self._picture(lambda save: draw_groups(shape, {name: name for name in shape.groups}, save, units=True))
+
+    def draw_places(self, key, given):
+        """The training points on the shape, before any conditions are known."""
+        from .drawing import draw_training_points
+
+        shape, flow = self._shape(key), given.get("task") == "flow"
+        count = _settings({"points": given.get("count", "")})
+        settings = settings_for(given.get("quality"), count, FLOW_QUALITY if flow else None)
+        placing = Placing(shape, (FlowShape if flow else PoissonShape)._follow, **_placing(json.loads(given.get("placing") or "{}")))
+        seed = int(_number("seed", given.get("seed") or "0"))
+        places = placing.spread(*sample(min(settings.points, 20000), shape.dimensions, seed))
+        return self._picture(lambda save: draw_training_points(shape, places, save, units=True))
 
     def draw_result(self, key, given):
         """The picture the page asks for: see plot() for what can be chosen."""
@@ -344,6 +357,16 @@ def _settings(given):
     return out
 
 
+def _placing(given):
+    """How the training points are placed, as chosen on the page."""
+    out = {name: given[name] for name in ("layout", "near") if given.get(name)}
+    if given.get("zone"):
+        out["zone"] = [[_number("zone", end) for end in ends] for ends in given["zone"]]
+        if str(given.get("share", "")).strip():
+            out["zone_share"] = _number("zone_share", given["share"]) / 100
+    return out
+
+
 def usual_settings():
     """What the fields show while they are empty."""
     weights = {
@@ -407,6 +430,8 @@ class _Handler(BaseHTTPRequestHandler):
                 set_language(given["language"])
             if address.path == "/shape.png":
                 self._send(workshop.draw_shape(given.get("shape")), "image/png")
+            elif address.path == "/places.png":
+                self._send(workshop.draw_places(given.get("shape"), given), "image/png")
             elif address.path == "/result.png":
                 self._send(workshop.draw_result(given.get("job"), given), "image/png")
             elif address.path == "/solid":

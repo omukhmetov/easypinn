@@ -15,7 +15,7 @@ from .inputs import DTYPE, field, number, require_finite
 from .messages import fail, text
 from .problem import Problem
 from .result import FlowResult, percent, relative_error
-from .shape import COLUMNS, Flux, PoissonShape
+from .shape import COLUMNS, Flux, PointsInside, PoissonShape
 from .tables import Table
 from .training import FLOW_QUALITY, train
 
@@ -70,7 +70,7 @@ class _HeatInFlow(PoissonShape):
         return self._reference_velocity[: len(nodes)] * self.density * self.heat_capacity / self.conductivity
 
 
-class FlowShape(Problem):
+class FlowShape(PointsInside, Problem):
     """Steady flow of an incompressible fluid (Navier-Stokes) and the heat it carries.
 
     geometry: name of the file with points, or a Geometry. Flat shapes only.
@@ -89,6 +89,8 @@ class FlowShape(Problem):
     _hints = ("hint_slower",)
     _result_type = FlowResult
     _quality = FLOW_QUALITY
+    # Half of the points go where the file has many: near thin and round bodies.
+    _follow = 0.5
     # How much more a miss on the outline counts than one in the balance of forces.
     # Unlike in PoissonShape it is the same all the time: a weak start lets the
     # fluid leak through obstacles, and training never recovers from that.
@@ -319,10 +321,9 @@ class FlowShape(Problem):
             layer.weight.copy_(_tensor(slope * self._extent / 2) / network.stretch)
             layer.bias.copy_(_tensor(shift))
 
-    def _make_residual(self, *unit, outline_weight):
+    def _make_residual(self, *unit, outline_weight, placing):
         shape, width = self.geometry, self._width
-        # Half of the points go where the file has many: near thin and round bodies.
-        chosen = shape.spread(*unit, follow=0.5)
+        chosen = placing.spread(*unit)
         inside = self._to_unit(*_tensor(chosen.T))
         ratio = (width / self._extent).tolist()
 

@@ -151,3 +151,15 @@ def test_unknown_conductivity_on_the_page(page):
     assert report["found"]["classical"] == pytest.approx(50, rel=0.05)
     assert "needed" in page.post("/solve", order | {"sensors": None}, status=400)["problem"]
     assert b"temperature" in page.get("/example", task="sensors", file="sensors.csv")
+
+
+def test_training_points_are_shown_and_used(page):
+    example, order = page.order("solid")
+    placing = {"layout": "walls", "near": "hole", "zone": [["0,5", "1"], ["0", "0.5"], ["0", "0.5"]], "share": "40"}
+    asked = {"shape": example["shape"], "task": "solid", "quality": "fast", "count": "300"}
+    for given in ({}, placing):
+        assert page.get("/places.png", **asked, placing=json.dumps(given)).startswith(b"\x89PNG")
+    wrong = json.dumps({"layout": "even", "zone": [["1", "0"]] * 3})
+    status, content = page.ask("GET", "/places.png", asked | {"placing": wrong})
+    assert status == 400 and "zone" in content.decode()
+    assert page.finish(page.post("/solve", order | {"placing": placing})["job"])["state"] == "done"

@@ -47,6 +47,29 @@ def draw_groups(shape, labels, save, units=False):
     return _show(figure, save)
 
 
+def draw_training_points(shape, places, save, units=False):
+    """Where the network will be asked to satisfy the equation."""
+    import matplotlib.pyplot as plt
+
+    dot = float(np.clip(9 * (1200 / len(places)) ** 0.5, 1.5, 14))
+    if shape.dimensions == 2:
+        from matplotlib.collections import LineCollection
+
+        figure, axes = plt.subplots(figsize=(7.4, 4.8), layout="constrained")
+        axes.scatter(*places.T, s=dot, color="#46307e", linewidths=0)
+        axes.add_collection(LineCollection(shape.nodes[shape.faces], colors="#333333", linewidths=1.2))
+        axes.set_aspect("equal")
+        axes.set_xlabel(_axis("x", {"units": units}))
+        axes.set_ylabel(_axis("y", {"units": units}))
+    else:
+        figure = plt.figure(figsize=(8.4, 5), layout="constrained")
+        axes = _solid_axes(figure, 111, shape, units)
+        axes.scatter(*places.T, s=dot, color="#46307e", linewidths=0, alpha=0.6, depthshade=False)
+        axes.scatter(*shape.nodes[np.unique(shape.faces)].T, s=1.5, color="#9a9a9a", linewidths=0)
+    axes.set_title(text("training_points", count=len(places)), fontsize=11)
+    return _show(figure, save)
+
+
 def _fine_mesh(shape):
     from matplotlib.tri import Triangulation, UniformTriRefiner
 

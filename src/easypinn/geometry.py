@@ -91,23 +91,6 @@ class Geometry:
                 inside[i] = (np.einsum("k,tkj->tj", [1.0, *flat[i]], shares) > -1e-7).all(1).any()
         return inside.reshape(places.shape[:-1])
 
-    def spread(self, *unit, follow=0.0):
-        """Spread points of the unit square or cube evenly over the shape.
-
-        follow: which share of them goes instead where the points of the file are dense.
-        """
-        sizes = measures(self.nodes, self.cells)
-        real = sizes > 1e-12 * self.size**self.dimensions
-        total = np.cumsum((1 - follow) * sizes / sizes.sum() + follow * real / real.sum())
-        target = unit[0].numpy() * total[-1]
-        chosen = np.minimum(np.searchsorted(total, target), len(total) - 1)
-        before = np.where(chosen > 0, total[chosen - 1], 0.0)
-        first = np.clip((target - before) / (total[chosen] - before), 0, 1)
-        # Gaps between sorted random numbers are even shares of the corners.
-        cuts = np.sort(np.stack([first, *(part.numpy() for part in unit[1:])], axis=1), axis=1)
-        shares = np.diff(cuts, axis=1, prepend=0.0, append=1.0)
-        return np.einsum("pk,pkj->pj", shares, self.nodes[self.cells[chosen]])
-
     def _merge(self, points, labels, values, normals):
         """Join points given twice: a corner may belong to two groups."""
         extent = np.ptp(points, axis=0)

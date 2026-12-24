@@ -11,9 +11,11 @@ from . import mesh
 from .geometry import Geometry
 from .inputs import DTYPE, field, number, require_finite
 from .messages import fail, text
+from .placing import SETTINGS, Placing
 from .problem import Problem
 from .result import ShapeResult
 from .tables import Table
+from .training import sample
 
 COLUMNS = {
     "group": "group", "type": "type", "value": "value",
@@ -89,7 +91,27 @@ def read_sensors(file, shape):
     return np.array(places), np.array(values)
 
 
-class PoissonShape(Problem):
+class PointsInside:
+    """For problems on a shape from a file: the user may choose how training points are placed."""
+
+    _more_settings = SETTINGS
+    _follow = 0.0  # which share of them goes where the file has many points, usually
+
+    def _read_settings(self, quality, network_settings):
+        chosen = {name: network_settings.pop(name) for name in SETTINGS if name in network_settings}
+        settings, extra = super()._read_settings(quality, network_settings)
+        return settings, extra | {"placing": Placing(self.geometry, self._follow, **chosen)}
+
+    def show_points(self, save=None, quality="normal", seed=0, units=False, **network_settings):
+        """Draw the training points that solve() would use with the same settings, and return the picture."""
+        from .drawing import draw_training_points
+
+        settings, extra = self._read_settings(quality, dict(network_settings))
+        places = extra["placing"].spread(*sample(settings.points, self.geometry.dimensions, seed))
+        return draw_training_points(self.geometry, places, save, units)
+
+
+class PoissonShape(PointsInside, Problem):
     """Steady state on a shape from CSV files: -conductivity * (u_xx + u_yy + u_zz) = source.
 
     geometry: name of the file with points, or a Geometry.
@@ -432,10 +454,10 @@ class PoissonShape(Problem):
             wanted.append(np.array([group[i] for i in lone], float))
         return np.concatenate(places), np.concatenate(wanted)
 
-    def _make_residual(self, *unit, outline_weight, sensor_weight=0.0):
+    def _make_residual(self, *unit, outline_weight, placing, sensor_weight=0.0):
         shape = self.geometry
         size, count = shape.size, shape.dimensions
-        places = _tensor(shape.spread(*unit).T)
+        places = _tensor(placing.spread(*unit).T)
         inside = self._to_unit(*places)
         load = self._source(*places) * size**2 / (self.conductivity * self._scale)
         drift = weight_inside = None

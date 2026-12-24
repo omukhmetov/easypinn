@@ -6,183 +6,267 @@
 <title>easypinn</title>
 <style>
 :root {
-  --ink: #221a3a; --soft: #625b78; --line: #cfcadd; --field: #fff; --sheet: #f3f2f8; --act: #46307e; --act-dark: #34215f;
-  --good: #14694a; --mid: #855200; --bad: #a3271e;
+  --ink: #221a3a; --soft: #625b78; --line: #d6d2e3; --panel: #f4f3f9; --act: #46307e; --act-dark: #34215f; --teal: #1b7f7a;
+  --good: #14694a; --mid: #855200; --bad: #a3271e; --good-soft: #cfe8dc; --mid-soft: #f5e2b8; --bad-soft: #f3cfca;
   --heat: linear-gradient(90deg, #440154, #3b528b, #21918c, #5ec962, #fde725);
   --head: Bahnschrift, "DIN Alternate", "Roboto Condensed", "Segoe UI", sans-serif;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { margin: 0; color: var(--ink); background: #fff; font: 16px/1.5 "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; }
-header { display: flex; align-items: baseline; gap: 16px; padding: 18px 32px 12px; }
-header strong { font: 600 26px/1 var(--head); }
-header p { margin: 0; color: var(--soft); flex: 1; }
-.language { border: 0; background: none; color: var(--act); font: inherit; text-decoration: underline; cursor: pointer; padding: 4px; }
-main { display: grid; grid-template-columns: minmax(420px, 600px) minmax(420px, 1fr); }
-form { padding: 8px 32px 48px; }
-section { padding: 20px 0 26px; border-bottom: 1px solid var(--line); }
-section:last-of-type { border-bottom: 0; }
-h2 { font: 600 21px/1.25 var(--head); margin: 0 0 12px; }
-h3 { font: 600 16px/1.3 inherit; margin: 18px 0 8px; font-size: 16px; }
-p { margin: 0 0 10px; }
-.note { color: var(--soft); font-size: 14.5px; }
-.tasks { display: grid; gap: 2px; }
-.tasks label { display: grid; grid-template-columns: 22px 1fr; gap: 8px; padding: 9px 12px 9px 10px; border-radius: 6px; cursor: pointer; }
-.tasks label:has(:checked) { background: var(--sheet); }
-.tasks input { margin: 4px 0 0; accent-color: var(--act); width: 17px; height: 17px; }
-.tasks b { display: block; font-weight: 600; }
-.tasks span span { color: var(--soft); font-size: 14.5px; }
-button, .file { font: inherit; border-radius: 6px; cursor: pointer; padding: 8px 15px; border: 1px solid var(--act); background: #fff; color: var(--act); display: inline-block; }
-button:hover, .file:hover { background: var(--sheet); }
-button.main { background: var(--act); color: #fff; font-weight: 600; padding: 12px 28px; font-size: 17px; }
+html, body { height: 100%; }
+body { margin: 0; color: var(--ink); background: #fff; font: 15.5px/1.45 "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; display: grid; grid-template: minmax(0, 1fr) / 408px minmax(0, 1fr); }
+p { margin: 0 0 9px; }
+a { color: var(--act); }
+h3 { font-size: 15.5px; margin: 16px 0 8px; }
+.note { color: var(--soft); font-size: 14px; }
+button, .file { font: inherit; border-radius: 6px; cursor: pointer; padding: 7px 14px; border: 1px solid var(--act); background: #fff; color: var(--act); display: inline-block; }
+button:hover, .file:hover { background: #ebe8f4; }
+button.main { background: var(--act); color: #fff; font-weight: 600; padding: 11px 20px; font-size: 17px; flex: 1; }
 button.main:hover { background: var(--act-dark); }
-button:disabled { opacity: .5; cursor: default; }
+button:disabled { opacity: .45; cursor: default; }
 button.plain { border: 0; padding: 4px 0; text-decoration: underline; background: none; }
 :focus-visible, .file:focus-within { outline: 3px solid #21918c; outline-offset: 2px; }
 .file input { position: absolute; width: 1px; height: 1px; opacity: 0; }
-.row { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; margin-bottom: 10px; }
-a { color: var(--act); }
-.drop.over { background: var(--sheet); outline: 2px dashed var(--act); outline-offset: 6px; }
-input[type=text], select { font: inherit; color: inherit; width: 100%; min-width: 0; padding: 7px 9px; border: 1px solid #8f88a6; border-radius: 4px; background: var(--field); }
+.row { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-bottom: 9px; }
+input[type=text], select { font: inherit; color: inherit; width: 100%; min-width: 0; padding: 6px 8px; border: 1px solid #8f88a6; border-radius: 4px; background: #fff; }
 input::placeholder { color: #756e8b; }
 input.wrong { border: 2px solid var(--bad); }
-table { width: 100%; border-collapse: collapse; }
-th { text-align: left; font-weight: 400; color: var(--soft); font-size: 14.5px; padding: 0 8px 4px 0; }
-td { padding: 4px 8px 4px 0; vertical-align: top; }
-td.name { padding-top: 11px; overflow-wrap: anywhere; }
-td:nth-child(1) { width: 27%; } td:nth-child(2) { width: 35%; }
+input[type=radio], input[type=checkbox] { width: 17px; height: 17px; accent-color: var(--act); margin: 0; }
+.check { display: flex; gap: 9px; align-items: center; margin: 2px 0 11px; }
+.problem { color: var(--bad); margin: 8px 0 0; white-space: pre-line; } .problem:empty { display: none; }
+.warn { color: var(--mid); margin: 8px 0 0; }
+
+/* Left: the steps */
+form { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+header { display: flex; align-items: baseline; justify-content: space-between; padding: 15px 20px 11px; }
+header strong { font: 600 25px/1 var(--head); }
+.language { border: 0; background: none; text-decoration: underline; padding: 4px; }
+#steps { flex: 1; overflow-y: auto; min-height: 0; border-top: 1px solid var(--line); }
+#steps > details { border-bottom: 1px solid var(--line); }
+#steps > details[open] { background: #fff; }
+#steps > details > summary { display: grid; grid-template-columns: 26px 1fr 14px; column-gap: 10px; align-items: center; padding: 10px 18px 10px 20px; cursor: pointer; list-style: none; }
+#steps > details > summary::-webkit-details-marker { display: none; }
+#steps > details > summary:hover b { text-decoration: underline; }
+#steps > details > summary::after { content: ""; width: 8px; height: 8px; border: solid var(--soft); border-width: 0 2px 2px 0; transform: rotate(45deg); margin-top: -4px; }
+#steps > details[open] > summary::after { transform: rotate(225deg); margin-top: 4px; }
+summary:focus-visible { outline-offset: -3px; }
+summary b { font: 600 17px/1.25 var(--head); }
+summary small { display: block; color: var(--soft); font-size: 14px; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+summary small:empty { display: none; }
+#steps > details > summary > span:nth-child(2) { min-width: 0; }
+.mark { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font: 600 14px/1 var(--head); border: 1.5px solid #8f88a6; color: var(--soft); }
+.done .mark { background: var(--teal); border-color: var(--teal); color: #fff; }
+.need .mark { border-color: var(--bad); color: var(--bad); }
+.extra .mark { border: 0; }
+.extra .mark::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #a9a3bd; }
+.extra.set .mark::before { background: var(--teal); width: 11px; height: 11px; }
+.inside { padding: 2px 20px 18px 56px; }
+.optional { padding: 13px 20px 5px; color: var(--soft); font-size: 14px; border-bottom: 1px solid var(--line); }
+.next { margin-top: 12px; }
+.tasks { display: grid; gap: 2px; margin-left: -10px; }
+.tasks label { display: grid; grid-template-columns: 20px 1fr; gap: 9px; padding: 8px 10px; border-radius: 6px; cursor: pointer; }
+.tasks label:has(:checked) { background: #ebe8f4; }
+.tasks input { margin-top: 3px; }
+.tasks b { display: block; font-weight: 600; } .tasks span span { color: var(--soft); font-size: 14px; }
+.group { padding: 9px 0; border-top: 1px solid #e6e3ef; } .group:first-child { border-top: 0; padding-top: 0; }
+.group > b { display: block; font-weight: 600; margin-bottom: 5px; overflow-wrap: anywhere; }
 .dot { display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-right: 8px; }
-.fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 18px; }
-.fields label { display: block; } .fields label > span { display: block; font-size: 14.5px; margin-bottom: 3px; }
-.fields .unit { color: var(--soft); }
-.wide { grid-column: 1 / -1; }
-details { margin-top: 4px; } summary { cursor: pointer; font: 600 18px/1.3 var(--head); padding: 4px 0; }
-.check { display: flex; gap: 9px; align-items: center; margin: 4px 0 14px; } .check input { width: 17px; height: 17px; accent-color: var(--act); }
-.problem { color: var(--bad); margin: 10px 0 0; white-space: pre-line; }
-aside { background: var(--sheet); padding: 28px 32px; min-height: calc(100vh - 62px); }
-.sheet { position: sticky; top: 24px; }
-.sheet img { display: block; width: 100%; max-height: 66vh; object-fit: contain; background: #fff; }
-.empty { padding: 18vh 8% 0; text-align: center; color: var(--soft); font-size: 17px; }
-.bar { height: 14px; background: #dcd8e8; border-radius: 7px; overflow: hidden; margin: 10px 0 14px; }
-.bar div { height: 100%; width: 100%; background: var(--heat); clip-path: inset(0 100% 0 0); transition: clip-path .4s linear; }
-.verdict { font: 600 25px/1.2 var(--head); margin: 0 0 4px; }
-.good { color: var(--good); } .approximate { color: var(--mid); } .bad { color: var(--bad); }
-.tools { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: end; margin: 14px 0; }
-.tools label { font-size: 14.5px; } .tools input[type=text], .tools select { width: auto; } .tools .place input { width: 84px; }
-.tools input[type=range] { width: 200px; accent-color: var(--act); vertical-align: middle; }
+.pair { display: grid; grid-template-columns: 1.25fr 1fr; gap: 8px; margin-top: 6px; }
+.withunit { display: flex; gap: 6px; align-items: baseline; } .unit { color: var(--soft); font-size: 14px; white-space: nowrap; }
+.fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; align-items: end; }
+.fields label > span { display: block; font-size: 14px; margin-bottom: 3px; line-height: 1.3; }
+.fields label > .unit { display: inline; }
+.fields.one { grid-template-columns: 1fr; }
+.patterns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0; }
+.patterns label { border: 1.5px solid var(--line); border-radius: 6px; padding: 7px 8px 6px; cursor: pointer; font-size: 14px; line-height: 1.25; background: #fff; position: relative; }
+.patterns label:has(:checked) { border-color: var(--act); background: #f1eff8; }
+.patterns label:has(:focus-visible) { outline: 3px solid #21918c; outline-offset: 2px; }
+.patterns input { position: absolute; opacity: 0; }
+.patterns svg { display: block; width: 100%; height: 54px; margin-bottom: 5px; }
+.limits { display: grid; grid-template-columns: 18px 1fr 22px 1fr 18px; gap: 6px; align-items: baseline; margin-bottom: 6px; }
+#bottom { border-top: 1px solid var(--line); padding: 13px 20px 15px; background: var(--panel); }
+#bottom .row { flex-wrap: nowrap; margin: 0; align-items: end; }
+#bottom label span { display: block; font-size: 14px; color: var(--soft); }
+#bottom label { width: 148px; }
+
+/* Right: the picture */
+main { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow-y: auto; }
+#bar { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; padding: 12px 24px 0; min-height: 52px; }
+.tabs { display: flex; }
+.tabs button { border: 0; border-radius: 0; padding: 6px 2px; margin-right: 20px; color: var(--soft); background: none; border-bottom: 3px solid transparent; font: 600 17px/1.3 var(--head); }
+.tabs button[aria-pressed=true] { color: var(--ink); border-color: var(--act); }
+#view { padding: 8px 24px 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips button { padding: 5px 11px; border-color: var(--line); color: var(--ink); font-size: 14.5px; }
+.chips button[aria-pressed=true] { background: var(--act); border-color: var(--act); color: #fff; }
+.tools { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-top: 9px; font-size: 14.5px; }
 .tools > label > span:first-child { color: var(--soft); }
-.tools .short { width: 84px !important; } .tools .check { margin: 0; }
-#looks summary { font: inherit; color: var(--act); text-decoration: underline; padding: 0; } #looks { margin: 0 0 12px; }
-.withunit { display: flex; gap: 7px; align-items: baseline; } .withunit .unit { color: var(--soft); font-size: 14.5px; white-space: nowrap; }
-#model { display: block; width: 100%; height: min(62vh, 560px); background: #fff; touch-action: none; cursor: grab; } #model:active { cursor: grabbing; }
-output { display: block; min-height: 1.5em; }
-@media (max-width: 960px) { main { display: block; } form, aside, header { padding-left: 18px; padding-right: 18px; } header { flex-wrap: wrap; } header p { order: 3; flex-basis: 100%; } .sheet { position: static; } aside { min-height: 0; } .empty { padding: 24px 0; } }
-@media (max-width: 480px) { .fields { grid-template-columns: 1fr; } }
+.tools input[type=text], .tools select { width: auto; padding: 4px 7px; } .tools .place input, .place input { width: 80px !important; }
+.tools .short { width: 80px !important; } .tools .check { margin: 0; }
+.tools input[type=range] { width: 180px; accent-color: var(--act); vertical-align: middle; }
+#looks { position: relative; } #looks summary { cursor: pointer; color: var(--act); text-decoration: underline; }
+#looks > div { position: absolute; z-index: 5; top: 30px; right: 0; width: 330px; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; box-shadow: 0 8px 28px #221a3a2e; display: grid; gap: 10px; }
+#looks > div label { display: flex; justify-content: space-between; align-items: center; gap: 10px; } #looks .check { justify-content: flex-start; }
+#stage { flex: 1 1 340px; min-height: 340px; position: relative; padding: 8px 24px; display: flex; flex-direction: column; }
+#picture { flex: 1; min-height: 0; width: 100%; object-fit: contain; }
+#turning { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+#model { flex: 1; min-height: 0; width: 100%; background: #fff; touch-action: none; cursor: grab; } #model:active { cursor: grabbing; }
+#empty { flex: 1; display: grid; place-content: center; justify-items: center; text-align: center; border: 2px dashed #b9b3cc; border-radius: 12px; margin: 16px 0 24px; padding: 24px; }
+#empty strong { font: 600 25px/1.25 var(--head); margin-bottom: 8px; } #empty p { max-width: 440px; color: var(--soft); } #empty .row { justify-content: center; margin-top: 10px; }
+.over #empty, body.over #stage { background: #f1eff8; }
+#working { padding: 12px 24px 0; }
+#working .row { flex-wrap: nowrap; }
+#working_words { font: 600 19px/1.2 var(--head); margin: 0; flex: 1; }
+.bar { height: 10px; background: #e4e1ee; border-radius: 5px; overflow: hidden; }
+.bar div { height: 100%; width: 100%; background: var(--heat); clip-path: inset(0 100% 0 0); transition: clip-path .4s linear; }
+#outcome { border-top: 1px solid var(--line); padding: 14px 24px 16px; }
+#judged { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 400px); gap: 8px 36px; }
+.verdict { font: 600 23px/1.2 var(--head); margin: 0 0 4px; }
+#verdict_words, #facts { font-size: 14.5px; margin-bottom: 4px; max-width: 72ch; }
+#found_words { font-size: 17px; margin-bottom: 4px; } #found_words:empty, #facts:empty { display: none; }
+.good { color: var(--good); } .approximate { color: var(--mid); } .bad { color: var(--bad); }
+/* The scale of trust: how far each answer is from the reference calculation. */
+.scale { display: grid; grid-template-columns: auto 1fr auto; gap: 7px 12px; align-items: center; font-size: 14.5px; align-content: start; }
+.scale .track { height: 12px; border-radius: 6px; position: relative; background: linear-gradient(90deg, var(--good-soft) 0 33.3%, var(--mid-soft) 33.3% 56.6%, var(--bad-soft) 56.6%); }
+.scale .track i { position: absolute; top: -3px; width: 5px; height: 18px; margin-left: -2.5px; border-radius: 2px; background: currentColor; }
+.scale b { font-weight: 600; text-align: right; }
+.scale .ends { position: relative; height: 17px; color: var(--soft); font-size: 13px; } .scale .ends span { position: absolute; transform: translateX(-50%); }
+#after { margin-top: 10px; justify-content: space-between; } #after .place label { margin-right: 6px; }
+#told { font-weight: 600; } #told.bad { font-weight: 400; } #told:empty { display: none; }
+#result_problem { padding: 0 24px 8px; margin: 0; }
+@media (max-width: 1180px) { #judged { grid-template-columns: 1fr; } }
+@media (max-width: 860px) {
+  body { display: block; height: auto; } form { border: 0; } #steps { overflow: visible; }
+  #bottom { position: sticky; bottom: 0; z-index: 6; } main { overflow: visible; } #stage { min-height: 300px; } #model { height: 340px; flex: none; }
+  #bar, #view, #stage, #outcome, #working { padding-left: 16px; padding-right: 16px; } #looks > div { right: auto; left: 0; max-width: calc(100vw - 32px); }
+  #picture { flex: none; }
+}
 @media (prefers-reduced-motion: reduce) { .bar div { transition: none; } }
 </style>
 </head>
 <body>
-<header><strong>easypinn</strong><p data-t="about"></p><button type="button" class="language" id="language"></button></header>
-<main>
 <form id="form" autocomplete="off" novalidate>
-  <section>
-    <h2 data-t="task"></h2>
-    <div class="tasks" id="tasks"></div>
-  </section>
-  <section>
-    <h2 data-t="shape"></h2>
-    <p class="note" data-t="shape_note"></p>
-    <div class="row drop" id="drop">
-      <label class="file"><span data-t="load_points"></span><input type="file" id="points" accept=".csv,.txt"></label>
-      <button type="button" id="example" data-t="example"></button>
-    </div>
-    <p id="shape_words" role="status"></p>
-    <p class="note"><span data-t="samples"></span> <a id="sample_points" download="points.csv">points.csv</a>, <a id="sample_conditions" download="conditions.csv">conditions.csv</a></p>
-    <p class="problem" id="points_problem" role="alert"></p>
-  </section>
-  <section id="edges" hidden>
-    <h2 data-t="edges"></h2>
-    <label class="check" id="heat_line"><input type="checkbox" id="heat" checked><span data-t="with_heat"></span></label>
-    <table><thead><tr><th data-t="group"></th><th data-t="kind"></th><th data-t="value"></th></tr></thead><tbody id="rows"></tbody></table>
-    <p class="note" data-t="edges_note"></p>
-    <div class="row">
-      <label class="file"><span data-t="load_conditions"></span><input type="file" id="conditions" accept=".csv,.txt"></label>
-      <button type="button" class="plain" id="save_conditions" data-t="save_conditions"></button>
-    </div>
-    <p class="problem" id="conditions_problem" role="alert"></p>
-  </section>
-  <section>
-    <h2 id="numbers_title"></h2>
-    <div class="fields" id="numbers"></div>
-    <p class="note" style="margin-top:12px" data-t="units"></p>
-  </section>
-  <section id="measured">
-    <h2 data-t="measured"></h2>
-    <p class="note" data-t="measured_note"></p>
-    <div class="row">
-      <label class="file"><span data-t="load_sensors"></span><input type="file" id="sensors" accept=".csv,.txt"></label>
-      <button type="button" class="plain" id="drop_sensors" data-t="drop_sensors" hidden></button>
-      <button type="button" class="plain" id="sensor_example" data-t="sensor_example"></button>
-    </div>
-    <p id="sensor_words" role="status"></p>
-    <p class="note"><span data-t="samples"></span> <a id="sample_sensors" download="sensors.csv">sensors.csv</a></p>
-    <p class="problem" id="sensors_problem" role="alert"></p>
-  </section>
-  <section>
-    <details id="more">
-      <summary data-t="more"></summary>
-      <p class="note" data-t="more_note"></p>
-      <div class="fields">
-        <label class="wide"><span data-t="quality"></span><select id="quality"></select></label>
-      </div>
-      <h3 id="network_title"></h3>
-      <div class="fields" id="network"></div>
-      <div id="second"><h3 data-t="second_network"></h3><p class="note" data-t="second_note"></p><div class="fields" id="heat_network"></div></div>
+  <header><strong>easypinn</strong><button type="button" class="language" id="language"></button></header>
+  <div id="steps">
+    <details name="step" id="s_task" open>
+      <summary><span class="mark">1</span><span><b data-t="task"></b><small></small></span></summary>
+      <div class="inside"><div class="tasks" id="tasks"></div><button type="button" class="next" data-next="s_shape" data-t="next"></button></div>
     </details>
-  </section>
-  <button class="main" id="go" data-t="go"></button>
-  <p class="problem" id="problem" role="alert"></p>
-</form>
-<aside><div class="sheet">
-  <div id="empty" class="empty" data-t="empty"></div>
-  <div id="working" hidden>
-    <p class="verdict" id="working_words" role="status"></p>
-    <div class="bar"><div id="filled"></div></div>
-    <button type="button" id="stop" data-t="stop"></button>
-    <p></p>
+    <details name="step" id="s_shape">
+      <summary><span class="mark">2</span><span><b data-t="shape"></b><small id="shape_words" role="status"></small></span></summary>
+      <div class="inside">
+        <div class="row">
+          <label class="file"><span data-t="load_points"></span><input type="file" id="points" accept=".csv,.txt"></label>
+          <button type="button" id="example" data-t="example"></button>
+        </div>
+        <p class="note" data-t="shape_note"></p>
+        <p class="note"><span data-t="samples"></span> <a id="sample_points" download="points.csv">points.csv</a>, <a id="sample_conditions" download="conditions.csv">conditions.csv</a></p>
+        <p class="problem" id="points_problem" role="alert"></p>
+      </div>
+    </details>
+    <details name="step" id="s_edges">
+      <summary><span class="mark">3</span><span><b data-t="edges"></b><small></small></span></summary>
+      <div class="inside">
+        <p class="note" id="edges_wait" data-t="need_shape"></p>
+        <div id="edges" hidden>
+          <label class="check" id="heat_line"><input type="checkbox" id="heat" checked><span data-t="with_heat"></span></label>
+          <div id="rows"></div>
+          <p class="note" data-t="edges_note"></p>
+          <div class="row">
+            <label class="file"><span data-t="load_conditions"></span><input type="file" id="conditions" accept=".csv,.txt"></label>
+            <button type="button" class="plain" id="save_conditions" data-t="save_conditions"></button>
+          </div>
+          <p class="problem" id="conditions_problem" role="alert"></p>
+          <button type="button" class="next" data-next="s_numbers" data-t="next"></button>
+        </div>
+      </div>
+    </details>
+    <details name="step" id="s_numbers">
+      <summary><span class="mark">4</span><span><b id="numbers_title"></b><small></small></span></summary>
+      <div class="inside"><div class="fields" id="numbers"></div><p class="note" style="margin-top:11px" data-t="units"></p></div>
+    </details>
+    <div class="optional" data-t="optional"></div>
+    <details name="step" id="measured" class="extra">
+      <summary><span class="mark"></span><span><b data-t="measured"></b><small id="sensor_words" role="status"></small></span></summary>
+      <div class="inside">
+        <p class="note" data-t="measured_note"></p>
+        <div class="row">
+          <label class="file"><span data-t="load_sensors"></span><input type="file" id="sensors" accept=".csv,.txt"></label>
+          <button type="button" class="plain" id="drop_sensors" data-t="drop_sensors" hidden></button>
+          <button type="button" class="plain" id="sensor_example" data-t="sensor_example"></button>
+        </div>
+        <p class="note"><span data-t="samples"></span> <a id="sample_sensors" download="sensors.csv">sensors.csv</a></p>
+        <p class="problem" id="sensors_problem" role="alert"></p>
+      </div>
+    </details>
+    <details name="step" id="s_points" class="extra">
+      <summary><span class="mark"></span><span><b data-t="inside_points"></b><small></small></span></summary>
+      <div class="inside">
+        <p class="note" data-t="points_note"></p>
+        <div class="fields one"><label><span data-t="points_count"></span><input type="text" inputmode="numeric" id="count"></label></div>
+        <div class="patterns" id="patterns"></div>
+        <p class="warn" id="grid_flow" data-t="grid_flow" hidden></p>
+        <div id="near_line" class="fields one"><label><span data-t="near"></span><select id="near"></select></label></div>
+        <label class="check" style="margin-top:10px"><input type="checkbox" id="zone_on"><span data-t="zone"></span></label>
+        <div id="zone" hidden><div id="limits"></div><div class="fields one"><label><span data-t="zone_share"></span><input type="text" inputmode="numeric" id="zone_share" placeholder="30"></label></div></div>
+        <p class="note" style="margin-top:10px" data-t="points_advice"></p>
+      </div>
+    </details>
+    <details name="step" id="more" class="extra">
+      <summary><span class="mark"></span><span><b data-t="more"></b><small></small></span></summary>
+      <div class="inside">
+        <p class="note" data-t="more_note"></p>
+        <h3 id="network_title"></h3>
+        <div class="fields" id="network"></div>
+        <div id="second"><h3 data-t="second_network"></h3><p class="note" data-t="second_note"></p><div class="fields" id="heat_network"></div></div>
+      </div>
+    </details>
   </div>
-  <div id="outcome" hidden>
-    <p class="verdict" id="verdict" role="status"></p>
-    <p id="found_words" style="font-size:18px"></p>
-    <p id="verdict_words"></p>
+  <div id="bottom">
+    <div class="row"><label><span data-t="quality"></span><select id="quality"></select></label><button class="main" id="go" data-t="go"></button></div>
+    <p class="problem" id="problem" role="alert"></p>
+  </div>
+</form>
+<main>
+  <div id="bar" hidden><div class="tabs" id="tabs"></div></div>
+  <div id="working" hidden>
+    <div class="row"><p id="working_words" role="status"></p><button type="button" id="stop" data-t="stop"></button></div>
+    <div class="bar"><div id="filled"></div></div>
   </div>
   <div id="view" hidden>
+    <select id="kind" hidden></select><div class="chips" id="kinds" role="group"></div>
     <div class="tools">
-      <label><span data-t="view"></span> <select id="kind"></select></label>
       <label id="what_line"><span data-t="show"></span> <select id="what"></select></label>
       <label id="wall_line"><span data-t="wall_group"></span> <select id="wall"></select></label>
-      <span id="cut_line"><label><span data-t="cut"></span> <select id="axis"></select></label> <input type="range" id="cut" min="0" max="100" value="50"> <span id="cut_words"></span></span>
+      <span id="cut_line"><label><span class="unit" data-t="cut"></span> <select id="axis"></select></label> <input type="range" id="cut" min="0" max="100" value="50"> <span id="cut_words"></span></span>
       <span id="line_line" class="place"></span>
-    </div>
-    <details id="looks"><summary data-t="looks"></summary>
-      <div class="tools">
+      <details id="looks"><summary data-t="looks"></summary><div>
         <label id="colors_line"><span data-t="colors"></span> <select id="colors"></select></label>
         <label id="levels_line"><span data-t="levels"></span> <input type="text" id="levels" class="short" inputmode="numeric"></label>
         <label><span data-t="low"></span> <input type="text" id="low" class="short"></label>
-        <label><span data-t="high"></span> <input type="text" id="high" class="short"> <span id="scale_unit"></span></label>
+        <label><span data-t="high"></span> <input type="text" id="high" class="short"></label>
+        <span id="scale_unit" class="note"></span>
         <label class="check" id="points_line"><input type="checkbox" id="with_points"><span data-t="with_points"></span></label>
-      </div>
-    </details>
+      </div></details>
+    </div>
   </div>
-  <div id="turning" hidden><canvas id="model" tabindex="0" role="img"></canvas><p class="note" data-t="turn_note"></p></div>
-  <img id="picture" alt="" hidden>
-  <div id="after" hidden>
-    <div class="tools"><span class="place" id="place"></span><button type="button" id="ask" data-t="ask"></button></div>
-    <output id="told"></output>
-    <div class="tools"><button type="button" id="save_answer" data-t="save_answer"></button><button type="button" id="save_picture" data-t="save_picture"></button></div>
+  <div id="stage">
+    <div id="empty"><strong data-t="empty"></strong><p data-t="empty_note"></p><div class="row"><button type="button" id="empty_load" data-t="load_points"></button><button type="button" id="empty_example" data-t="example"></button></div></div>
+    <div id="turning" hidden><canvas id="model" tabindex="0" role="img"></canvas><p class="note" data-t="turn_note"></p></div>
+    <img id="picture" alt="" hidden>
   </div>
   <p class="problem" id="result_problem" role="alert"></p>
-</div></aside>
+  <div id="outcome" hidden>
+    <div id="judged">
+      <div><p class="verdict" id="verdict" role="status"></p><p id="found_words"></p><p id="verdict_words"></p><p class="note" id="facts"></p></div>
+      <div class="scale" id="scale"></div>
+    </div>
+    <div class="tools" id="after">
+      <span><span class="place" id="place"></span><button type="button" id="ask" data-t="ask"></button></span>
+      <span class="row" style="margin:0"><button type="button" id="save_picture" data-t="save_picture"></button><button type="button" id="save_answer" data-t="save_answer"></button></span>
+    </div>
+    <output id="told"></output>
+  </div>
 </main>
 <script>
 "use strict";
@@ -200,40 +284,45 @@ const WORDS = {
     load_conditions: "Заполнить из conditions.csv", save_conditions: "Скачать эти условия",
     temperature: "температура", flux: "поток тепла", insulated: "теплоизоляция", in_file: "значения из файла",
     wall: "стенка", speed: "втекает, скорость", outlet: "вытекает", velocity_x: "стенка движется по x", velocity_y: "стенка движется по y", choose: "выберите",
+    next: "Дальше", optional: "По желанию", empty_note: "Можно перетащить файл прямо сюда. Готовый пример заполнит всё сам, останется нажать «Рассчитать».",
+    m_shape: "Форма", m_points: "Точки обучения", m_result: "Результат", s_groups: (n, left) => left ? `осталось выбрать: ${left}` : `групп: ${n}`, s_empty: n => `осталось заполнить: ${n}`, s_changed: n => n ? `изменено настроек: ${n}` : "обычные настройки", s_none: "не заданы",
+    inside_points: "Точки внутри формы", points_note: "В этих точках нейросеть учится выполнять уравнение. Они не из points.csv: тот файл задаёт саму форму и контрольный расчёт.",
+    points_count: "Сколько точек", l_auto: "Автоматически", l_even: "Равномерно", l_grid: "Ровной сеткой", l_walls: "Гуще у стенок", near: "У какой стенки", near_all: "у всех", zone: "Гуще в выбранной зоне", zone_share: "Доля точек в зоне, %",
+    points_advice: "Больше точек: обычно точнее, но дольше. Своя расстановка бывает и хуже обычной, поэтому смотрите на шкалу ошибки после расчёта.", zone_short: "зона", grid_flow: "Для тонкого тела сетка не годится: в нашей проверке у крыла ошибка скорости выросла с 1% до 7%. В канале с трубой сетка справилась хорошо.", try_auto: "Точки расставлены по-своему: сравните с расстановкой «Автоматически», обычно она надёжнее.", need_zone: "Укажите границы зоны числами, меньшее слева.",
     numbers_solid: "Свойства материала", numbers_carried: "Свойства жидкости и скорость", numbers_flow: "Свойства жидкости",
     conductivity: "Теплопроводность", source: "Источник тепла внутри", density: "Плотность", heat_capacity: "Теплоёмкость", viscosity: "Вязкость (динамическая)",
     speed_x: "Скорость по x", speed_y: "Скорость по y", speed_z: "Скорость по z",
     u_conductivity: "Вт/(м·К)", u_source: "Вт/м³", u_density: "кг/м³", u_heat_capacity: "Дж/(кг·К)", u_viscosity: "Па·с", u_speed: "м/с", u_velocity_x: "м/с", u_velocity_y: "м/с", u_temperature: "°C", u_flux: "Вт/м²", u_heat_flux: "Вт/м²", u_pressure: "Па", u_vorticity: "1/с", u_length: "м",
     units: "Если форма начерчена в миллиметрах, разделите координаты в файле на 1000.",
-    measured: "Датчики, если что-то неизвестно", measured_note: "Программа может найти теплопроводность или поток тепла по измеренным температурам. Поставьте знак ? вместо неизвестного числа и загрузите CSV со столбцами x, y, temperature (и z для объёмной формы), координаты в метрах, температура в °C.",
+    measured: "Датчики", measured_note: "Программа может найти теплопроводность или поток тепла по измеренным температурам. Поставьте знак ? вместо неизвестного числа и загрузите CSV со столбцами x, y, temperature (и z для объёмной формы), координаты в метрах, температура в °C.",
     load_sensors: "Загрузить sensors.csv", drop_sensors: "Убрать датчики", sensor_example: "Открыть пример с датчиками", sensor_words: s => `${s.name}: измерений ${s.count}, от ${short(s.low)} до ${short(s.high)} °C.`,
     need_sensors: "Знак ? означает, что число неизвестно. Загрузите sensors.csv с измеренными температурами.", need_unknown: "Датчики загружены, но искать нечего. Поставьте знак ? вместо теплопроводности или потока тепла либо уберите датчики.",
     found: f => `Найдено: ${f.name} ${short(f.value)} ${T("u_" + f.kind)}`, found_more: f => `Обычный метод даёт ${short(f.classical)} ${T("u_" + f.kind)}. ` + (f.margin == null ? "Чтобы оценить погрешность, нужно хотя бы 3 датчика." : `Из-за разброса датчиков возможна погрешность около ±${short(+f.margin.toPrecision(2))} ${T("u_" + f.kind)}.`),
     sensor_weight: "Вес датчиков",
-    more: "Дополнительно: нейросеть", more_note: "Пустое поле означает обычное значение, оно видно серым.",
-    quality: "Точность", fast: "быстро, для пробы", normal: "обычная", high: "высокая, в несколько раз дольше",
+    more: "Нейросеть", more_note: "Пустое поле означает обычное значение, оно видно серым.",
+    quality: "Точность", fast: "для пробы", normal: "обычная", high: "высокая, дольше",
     network: "Нейросеть", flow_network: "Нейросеть для течения (и для температуры, если ниже пусто)", second_network: "Отдельно для температуры", second_note: "Заполните, если второй сети нужны другие настройки.",
-    layers: "Скрытых слоёв", neurons: "Нейронов в слое", points: "Точек обучения", adam_steps: "Шагов Adam", lbfgs_steps: "Шагов L-BFGS", newton_steps: "Шагов Ньютона (главный метод для течения)", learning_rate: "Скорость обучения Adam",
+    layers: "Скрытых слоёв", neurons: "Нейронов в слое", points: "Точек обучения", adam_steps: "Шагов Adam", lbfgs_steps: "Шагов L-BFGS", newton_steps: "Шагов Ньютона", learning_rate: "Скорость обучения Adam",
     activation: "Функция активации", outline_weight: "Вес условий на границе", seed: "Номер попытки", as_usual: "обычная",
-    go: "Рассчитать", empty: "Загрузите файл с точками или откройте готовый пример. Здесь появится ваша форма, а после расчёта ответ.",
+    go: "Рассчитать", empty: "Здесь появится ваша форма",
     stop: "Остановить", stopped: "Расчёт остановлен", stopping: "Останавливаю",
     working: (n, of, p) => (of > 1 ? (n == 1 ? "Считаю течение" : "Считаю температуру") : "Считаю") + `: ${p}%`, checking: "Проверяю ответ обычным методом",
     good: "Результату можно верить", approximate: "Результат приблизительный", bad: "Результату верить нельзя",
     w_good: e => `Отличие от контрольного расчёта ${e}.`,
     w_approximate: (e, steps) => `Отличие от контрольного расчёта ${e}. Чтобы получить точнее, выберите высокую точность или увеличьте число шагов ${steps}.`,
     w_bad: (e, steps) => `Отличие от контрольного расчёта ${e}. Не делайте выводов по этой картинке. Выберите высокую точность, увеличьте число шагов ${steps} или уменьшите скорость потока, если он есть.`,
-    parts: "По отдельности:", took: s => `Расчёт занял ${s}.`, sec: "с", min: "мин", doubt: e => `Сам контрольный расчёт может ошибаться примерно на ${e}: добавьте точек в файл.`,
+    parts: "По отдельности:", took: s => `Расчёт занял ${s}.`, error_scale: "ошибка", sec: "с", min: "мин", doubt: e => `Сам контрольный расчёт может ошибаться примерно на ${e}: добавьте точек в файл.`,
     unclear: "неизвестно, числа слишком велики", reynolds: r => `Число Рейнольдса: ${r}.`,
     show: "Величина", both: "скорость и температура", newton: "Ньютона", s_speed: "скорость", s_pressure: "давление", s_temperature: "температура", s_heat_flux: "тепловой поток", s_vorticity: "завихренность",
-    view: "Вид", v_solid: "объёмная форма, можно вращать", v_map: "плавная карта", v_bands: "цветные полосы", v_lines: "изолинии с числами", v_arrows: "стрелки", v_streams: "линии тока", v_streams_heat: "линии теплового потока", v_line: "график вдоль линии", v_wall: "график вдоль стенки",
+    view: "Вид", v_solid: "В объёме", v_map: "Карта", v_bands: "Полосы", v_lines: "Изолинии", v_arrows: "Стрелки", v_streams: "Линии тока", v_streams_heat: "Линии потока тепла", v_line: "График по линии", v_wall: "График по стенке",
     from: "От точки", to: "до точки", wall_group: "Стенка", no_cut: "без разреза", turn_note: "Поворачивайте мышью, пальцем или стрелками на клавиатуре.",
     looks: "Цвета и шкала", colors: "Цвета", c_viridis: "от синего к жёлтому", c_turbo: "радуга, как в Ansys", c_coolwarm: "синий и красный", c_gray: "оттенки серого", levels: "Сколько полос или линий", low: "Шкала от", high: "до", with_points: "Показать точки и сетку", by_itself: "сама", s_velocity_x: "скорость по x", s_velocity_y: "скорость по y",
     a_speed: "скорость", a_velocity: "скорость", a_pressure: "давление", a_temperature: "температура", a_velocity_x: "скорость по x", a_velocity_y: "скорость по y",
     cut: "Разрез", ask: "Узнать в точке", save_answer: "Скачать ответ в CSV", save_picture: "Скачать картинку",
-    shape_words: s => `${s.name}: форма ${s.axes.length == 2 ? "плоская" : "объёмная"}, точек ${s.points}. Размеры: ${s.sizes} м.`,
+    shape_words: s => `${s.name}, ${s.sizes} м, точек ${s.points}`,
     need_shape: "Сначала загрузите форму или откройте пример.", need_fields: "Заполните поля, выделенные красным.", need_choice: g => `Выберите условие для группы «${g}».`,
     flat_only: "Течение пока считается только на плоских формах. Уберите столбец z или выберите другую задачу.", gone: "Программа не отвечает. Проверьте, не закрыто ли её окно, и запустите её снова.",
-    p_shape: "Форма с группами точек", p_result: "Картинка с ответом", stale: "Вы изменили данные. Ответ на картинке относится к прежним."
+    p_points: "Точки обучения на форме", p_shape: "Форма с группами точек", p_result: "Картинка с ответом", stale: "Вы изменили данные. Ответ на картинке относится к прежним."
   },
   en: {
     about: "Heat transfer and flow without code. Your files stay on this computer.", other: "Русский",
@@ -247,51 +336,59 @@ const WORDS = {
     load_conditions: "Fill in from conditions.csv", save_conditions: "Download these conditions",
     temperature: "temperature", flux: "heat flux", insulated: "insulated", in_file: "values from the file",
     wall: "wall", speed: "flows in, speed", outlet: "flows out", velocity_x: "wall moves along x", velocity_y: "wall moves along y", choose: "choose",
+    next: "Next", optional: "If you like", empty_note: "You can drop the file right here. A ready example fills in everything: just press Calculate.",
+    m_shape: "Shape", m_points: "Training points", m_result: "Result", s_groups: (n, left) => left ? `left to choose: ${left}` : `groups: ${n}`, s_empty: n => `left to fill in: ${n}`, s_changed: n => n ? `settings changed: ${n}` : "usual settings", s_none: "none",
+    inside_points: "Points inside the shape", points_note: "At these points the network learns to satisfy the equation. They are not from points.csv: that file gives the shape itself and the reference calculation.",
+    points_count: "How many points", l_auto: "Automatic", l_even: "Evenly", l_grid: "In a grid", l_walls: "Denser at walls", near: "At which wall", near_all: "all of them", zone: "Denser in a zone", zone_share: "Share of points in the zone, %",
+    points_advice: "More points are usually more accurate but slower. Your own placement can also be worse than the usual one, so look at the error scale after the calculation.", zone_short: "zone", grid_flow: "A grid does not suit a thin body: in our check the error of the speed around a wing grew from 1% to 7%. In a channel with a pipe the grid did well.", try_auto: "You placed the points your own way: compare with the automatic placement, which is usually safer.", need_zone: "Give the limits of the zone as numbers, the smaller one first.",
     numbers_solid: "Material", numbers_carried: "Fluid and its speed", numbers_flow: "Fluid",
     conductivity: "Thermal conductivity", source: "Heat source inside", density: "Density", heat_capacity: "Heat capacity", viscosity: "Dynamic viscosity",
     speed_x: "Speed along x", speed_y: "Speed along y", speed_z: "Speed along z",
     u_conductivity: "W/(m·K)", u_source: "W/m³", u_density: "kg/m³", u_heat_capacity: "J/(kg·K)", u_viscosity: "Pa·s", u_speed: "m/s", u_velocity_x: "m/s", u_velocity_y: "m/s", u_temperature: "°C", u_flux: "W/m²", u_heat_flux: "W/m²", u_pressure: "Pa", u_vorticity: "1/s", u_length: "m",
     units: "If your shape is drawn in millimeters, divide the coordinates in the file by 1000.",
-    measured: "Sensors, if something is unknown", measured_note: "The conductivity or a heat flux can be found from measured temperatures. Write ? for the unknown number and load a CSV file with columns x, y, temperature (and z for a 3D shape), coordinates in meters, temperature in °C.",
+    measured: "Sensors", measured_note: "The conductivity or a heat flux can be found from measured temperatures. Write ? for the unknown number and load a CSV file with columns x, y, temperature (and z for a 3D shape), coordinates in meters, temperature in °C.",
     load_sensors: "Load sensors.csv", drop_sensors: "Remove the sensors", sensor_example: "Open an example with sensors", sensor_words: s => `${s.name}: ${s.count} measurements, from ${short(s.low)} to ${short(s.high)} °C.`,
     need_sensors: "The sign ? means the number is unknown. Load sensors.csv with measured temperatures.", need_unknown: "Sensors are loaded, but nothing is unknown. Write ? for the conductivity or a heat flux, or remove the sensors.",
     found: f => `Found: ${f.name} ${short(f.value)} ${T("u_" + f.kind)}`, found_more: f => `A classical method gives ${short(f.classical)} ${T("u_" + f.kind)}. ` + (f.margin == null ? "At least 3 sensors are needed to tell how exact this is." : `The scatter of the sensors allows an error of about ±${short(+f.margin.toPrecision(2))} ${T("u_" + f.kind)}.`),
     sensor_weight: "Weight of the sensors",
-    more: "Advanced: neural network", more_note: "An empty field means the usual value, shown in gray.",
-    quality: "Accuracy", fast: "quick, to try things out", normal: "usual", high: "high, several times longer",
+    more: "Neural network", more_note: "An empty field means the usual value, shown in gray.",
+    quality: "Accuracy", fast: "quick try", normal: "usual", high: "high, slower",
     network: "Neural network", flow_network: "Network for the flow (and for the temperature, if left empty below)", second_network: "For the temperature only", second_note: "Fill in if the second network needs other settings.",
-    layers: "Hidden layers", neurons: "Neurons in a layer", points: "Training points", adam_steps: "Adam steps", lbfgs_steps: "L-BFGS steps", newton_steps: "Newton steps (main method for the flow)", learning_rate: "Adam learning rate",
+    layers: "Hidden layers", neurons: "Neurons in a layer", points: "Training points", adam_steps: "Adam steps", lbfgs_steps: "L-BFGS steps", newton_steps: "Newton steps", learning_rate: "Adam learning rate",
     activation: "Activation", outline_weight: "Weight of the outline conditions", seed: "Attempt number", as_usual: "usual",
-    go: "Calculate", empty: "Load a file with points or open a ready example. Your shape appears here, and the answer after the calculation.",
+    go: "Calculate", empty: "Your shape will appear here",
     stop: "Stop", stopped: "Calculation stopped", stopping: "Stopping",
     working: (n, of, p) => (of > 1 ? (n == 1 ? "Computing the flow" : "Computing the temperature") : "Computing") + `: ${p}%`, checking: "Checking the answer with a classical method",
     good: "You can trust this result", approximate: "The result is approximate", bad: "Do not trust this result",
     w_good: e => `Difference from the reference calculation: ${e}.`,
     w_approximate: (e, steps) => `Difference from the reference calculation: ${e}. For a better answer choose high accuracy or more ${steps} steps.`,
     w_bad: (e, steps) => `Difference from the reference calculation: ${e}. Do not draw conclusions from this picture. Choose high accuracy, more ${steps} steps or a slower flow, if there is one.`,
-    parts: "Separately:", took: s => `The calculation took ${s}.`, sec: "s", min: "min", doubt: e => `The reference calculation itself may be off by about ${e}: add points to the file.`,
+    parts: "Separately:", took: s => `The calculation took ${s}.`, error_scale: "error", sec: "s", min: "min", doubt: e => `The reference calculation itself may be off by about ${e}: add points to the file.`,
     unclear: "unknown, the numbers are too large", reynolds: r => `Reynolds number: ${r}.`,
     show: "Quantity", both: "speed and temperature", newton: "Newton", s_speed: "speed", s_pressure: "pressure", s_temperature: "temperature", s_heat_flux: "heat flux", s_vorticity: "vorticity",
-    view: "View", v_solid: "3D shape you can turn", v_map: "smooth map", v_bands: "color bands", v_lines: "lines of equal value", v_arrows: "arrows", v_streams: "streamlines", v_streams_heat: "paths of the heat", v_line: "graph along a line", v_wall: "graph along a wall",
+    view: "View", v_solid: "In 3D", v_map: "Map", v_bands: "Bands", v_lines: "Contour lines", v_arrows: "Arrows", v_streams: "Streamlines", v_streams_heat: "Heat paths", v_line: "Graph along a line", v_wall: "Graph along a wall",
     from: "From", to: "to", wall_group: "Wall", no_cut: "no cut", turn_note: "Turn it with the mouse, a finger or the arrow keys.",
     looks: "Colors and scale", colors: "Colors", c_viridis: "blue to yellow", c_turbo: "rainbow, as in Ansys", c_coolwarm: "blue and red", c_gray: "shades of gray", levels: "How many bands or lines", low: "Scale from", high: "to", with_points: "Show points and mesh", by_itself: "auto", s_velocity_x: "velocity x", s_velocity_y: "velocity y",
     a_speed: "speed", a_velocity: "speed", a_pressure: "pressure", a_temperature: "temperature", a_velocity_x: "velocity x", a_velocity_y: "velocity y",
     cut: "Cut", ask: "Get the value here", save_answer: "Download the answer as CSV", save_picture: "Download the picture",
-    shape_words: s => `${s.name}: ${s.axes.length == 2 ? "flat" : "3D"} shape, ${s.points} points. Size: ${s.sizes} m.`,
+    shape_words: s => `${s.name}, ${s.sizes} m, ${s.points} points`,
     need_shape: "Load a shape or open the example first.", need_fields: "Fill in the fields marked in red.", need_choice: g => `Choose a condition for group "${g}".`,
     flat_only: "Flow can only be computed on flat shapes so far. Remove the column z or choose another task.", gone: "The program does not answer. Check that its window is open, or start it again.",
-    p_shape: "Shape with groups of points", p_result: "Picture of the answer", stale: "You changed the input. The answer shown belongs to the earlier input."
+    p_points: "Training points on the shape", p_shape: "Shape with groups of points", p_result: "Picture of the answer", stale: "You changed the input. The answer shown belongs to the earlier input."
   }
 };
 const $ = id => document.getElementById(id);
 const COLORS = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b", "#e377c2", "#7f7f7f", "#bcbd22", "#17becf"];
 const FIELDS = { solid: ["conductivity", "source"], carried: ["conductivity", "density", "heat_capacity", "source"], flow: ["viscosity", "density", "conductivity", "heat_capacity"] };
-const NETWORK = ["layers", "neurons", "points", "adam_steps", "lbfgs_steps", "learning_rate", "activation", "outline_weight"];
-const shown = () => task == "flow" ? ["layers", "neurons", "points", "newton_steps", ...NETWORK.slice(3)] : NETWORK;
+const HEAT_NETWORK = ["layers", "neurons", "points", "adam_steps", "lbfgs_steps", "learning_rate", "activation", "outline_weight"];
+const NETWORK = ["layers", "neurons", "adam_steps", "lbfgs_steps", "learning_rate", "activation", "outline_weight"];
+const shown = () => task == "flow" ? ["layers", "neurons", "newton_steps", ...NETWORK.slice(2)] : NETWORK;
 const MOTION = ["wall", "speed", "outlet", "velocity_x", "velocity_y"], HEAT = ["temperature", "flux", "insulated"];
 const SILENT = ["wall", "outlet", "insulated", "in_file", ""];
 let language = (localStorage.getItem("easypinn-language") || (navigator.language.startsWith("ru") ? "ru" : "en"));
 let task = "solid", shape = null, sensors = null, job = null, answered = null, asked = null, picture = 0;
+let mode = "shape";  // what the large picture shows: shape, points or result
+const placing = { layout: "auto", near: "", zone: null, share: "" };
 const typed = {}, chosen = {}, net = {}, heatNet = {};  // what the user entered, kept when the page is redrawn
 const T = (key, ...values) => { const word = WORDS[language][key]; return typeof word == "function" ? word(...values) : word; };
 
@@ -318,15 +415,98 @@ function drawWords() {
     el("span", {}, el("b", { textContent: T(name) }), el("span", { textContent: T(name + "_note") })))));
   $("quality").replaceChildren(...["fast", "normal", "high"].map(q => option(q, T(q), q == (typed.quality || "normal"))));
   drawTask();
-  if (shape) { drawShapeWords(); if (!answered) showShape(); }
-  if (answered) { $("told").textContent = ""; drawOutcome(); drawView(); showResult(); }
+  if (answered) { $("told").textContent = ""; drawOutcome(); drawView(); }
+  if (shape) { drawShapeWords(); show(); }
 }
+// The large picture.
+function show(next = mode) {
+  mode = next == "result" && !answered ? "shape" : next;
+  const running = !$("working").hidden, result = mode == "result";
+  $("bar").hidden = !shape;
+  $("tabs").replaceChildren(...["shape", "points", ...(answered ? ["result"] : [])].map(name =>
+    el("button", { type: "button", textContent: T("m_" + name), ariaPressed: String(name == mode), onclick: () => show(name) })));
+  $("view").hidden = $("outcome").hidden = !result || running;
+  if (!result) $("turning").hidden = true;
+  if (!shape) return;
+  if (mode == "shape") setPicture("/shape.png", { shape: shape.shape }, T("p_shape"));
+  if (mode == "points") setPicture("/places.png", { shape: shape.shape, task, quality: $("quality").value, count: net.points || "", seed: net.seed || "", placing: JSON.stringify(placed()) }, T("p_points"));
+  if (result) showResult();
+}
+let soon = 0;
+function redrawPoints() { touched(); drawSummaries(); clearTimeout(soon); if (shape && $("working").hidden) soon = setTimeout(() => show("points"), 350); }
+function placed() {
+  const out = { layout: placing.layout };
+  if (placing.layout == "walls" && placing.near) out.near = placing.near;
+  if (placing.zone && shape) { out.zone = shape.axes.map((_, i) => placing.zone[i]); if (placing.share.trim()) out.share = placing.share; }
+  return out;
+}
+const PATTERNS = {  // small drawings of a wall with a round body in it
+  auto: [[8,8],[27,14],[48,7],[70,12],[92,6],[116,13],[12,28],[34,30],[52,18],[60,13],[69,20],[74,30],[69,40],[60,46],[51,40],[46,30],[44,22],[78,22],[79,38],[42,40],[95,30],[118,33],[10,47],[29,45],[90,47],[111,50]],
+  even: [[9,9],[24,17],[41,7],[60,9],[80,12],[98,6],[115,16],[13,29],[31,33],[43,21],[80,30],[96,24],[112,35],[8,46],[25,48],[43,43],[60,49],[78,47],[95,42],[116,50]],
+  grid: Array.from({ length: 32 }, (_, i) => [8 + 15 * (i % 8), 8 + 13 * Math.floor(i / 8)]).filter(([x, y]) => Math.hypot(x - 60, y - 30) > 11),
+  walls: [[6,5],[17,4],[29,6],[40,4],[53,5],[66,4],[78,6],[91,4],[104,5],[116,4],[6,53],[18,54],[31,52],[44,54],[57,53],[70,54],[83,52],[96,54],[115,53],[60,15],[71,20],[75,30],[71,40],[60,45],[49,40],[45,30],[49,20],[25,28],[98,31],[9,20],[112,40]]
+};
+function drawPlacing() {
+  const usual = START.usual[task == "flow" ? "flow_quality" : "quality"][$("quality").value];
+  $("count").value = net.points || ""; $("count").placeholder = usual.points;
+  $("patterns").replaceChildren(...Object.entries(PATTERNS).map(([name, dots]) => {
+    const label = el("label", {}, el("input", { type: "radio", name: "layout", value: name, checked: name == placing.layout, onchange: () => { placing.layout = name; drawPlacing(); $("patterns").querySelector(":checked").focus(); redrawPoints(); } }));
+    label.insertAdjacentHTML("beforeend", `<svg viewBox="0 0 124 58" aria-hidden="true"><rect x="1" y="1" width="122" height="56" fill="#fff" stroke="#625b78"/><circle cx="60" cy="30" r="9" fill="#dcd8e8" stroke="#625b78"/>${dots.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="1.9" fill="#46307e"/>`).join("")}</svg>`);
+    label.append(T("l_" + name)); return label;
+  }));
+  $("near_line").hidden = placing.layout != "walls"; $("grid_flow").hidden = placing.layout != "grid" || task != "flow";
+  const groups = shape ? shape.groups.map(group => group.name) : [];
+  if (!groups.includes(placing.near)) placing.near = "";
+  $("near").replaceChildren(option("", T("near_all"), !placing.near), ...groups.map(name => option(name, name, name == placing.near)));
+  $("zone_on").checked = !!placing.zone; $("zone_on").disabled = !shape; $("zone").hidden = !placing.zone || !shape; $("zone_share").value = placing.share;
+  if (placing.zone && shape) $("limits").replaceChildren(...shape.axes.map((axis, i) => el("div", { className: "limits" }, axis, ...[0, 1].flatMap(k => [
+    el("input", { type: "text", ariaLabel: `${axis} ${T(k ? "to" : "from")}`, value: placing.zone[i][k], oninput() { placing.zone[i][k] = this.value; redrawPoints(); } }), k ? T("u_length") : "…"]))));
+}
+$("count").oninput = function () { net.points = this.value; drawNetwork(); redrawPoints(); };
+$("near").onchange = function () { placing.near = this.value; redrawPoints(); };
+$("zone_share").oninput = function () { placing.share = this.value; redrawPoints(); };
+$("zone_on").onchange = function () {
+  placing.zone = this.checked ? shape.axes.map((_, i) => { const low = shape.low[i], size = shape.high[i] - low; return [short(low + size / 4), short(low + size / 2)]; }) : null;
+  drawPlacing(); redrawPoints();
+};
+// Closed steps still say what is in them.
+function drawSummaries() {
+  const say = (step, words, state) => {
+    const place = $(step), small = place.querySelector("summary small"); small.textContent = words; small.title = words;
+    place.classList.toggle("done", state === true); place.classList.toggle("need", state === "need"); place.classList.toggle("set", state === "set");
+    if (!place.classList.contains("extra")) place.querySelector(".mark").textContent = state === true ? "✓" : [...document.querySelectorAll("#steps .mark")].indexOf(place.querySelector(".mark")) + 1;
+  };
+  const wrong = shape && task == "flow" && shape.axes.length == 3;
+  say("s_task", T(task), true);
+  say("s_shape", $("shape_words").textContent, wrong ? "need" : !!shape);
+  let left = 0;
+  if (shape) for (const { name } of shape.groups) {
+    const parts = task == "flow" ? ($("heat").checked ? ["motion", "heat"] : ["motion"]) : ["heat"];
+    if (parts.some(part => { const it = chosen[name][part]; return !it.kind || (it.kind == "in_file" && task == "flow") || (!SILENT.includes(it.kind) && !it.value.trim()); })) left++;
+  }
+  say("s_edges", shape ? T("s_groups", shape.groups.length, left) : "", !!shape && !left);
+  const empty = [...$("numbers").querySelectorAll("input")].filter(box => !box.value.trim()).length;
+  const values = [...$("numbers").querySelectorAll("input")].map(box => `${box.value.replace(".", language == "ru" ? "," : ".")} ${T("u_" + (box.name.startsWith("velocity_") ? "speed" : box.name))}`);
+  say("s_numbers", empty ? T("s_empty", empty) : values.join(", "), !empty);
+  say("measured", sensors ? T("sensor_words", sensors) : T("s_none"), sensors ? "set" : false);
+  const own = placing.layout != "auto" || placing.zone || net.points?.trim();
+  say("s_points", `${T("l_" + placing.layout)}, ${net.points?.trim() || $("count").placeholder}${placing.zone ? ", " + T("zone_short") : ""}`, own ? "set" : false);
+  const changed = [...$("network").querySelectorAll("input, select"), ...($("second").hidden ? [] : $("heat_network").querySelectorAll("input, select"))].filter(box => box.value.trim()).length;
+  say("more", T("s_changed", changed), changed ? "set" : false);
+}
+function openStep(name) { $(name).open = true; }
+document.querySelectorAll("[data-next]").forEach(button => button.onclick = () => { openStep(button.dataset.next); $(button.dataset.next).querySelector("summary").focus(); });
+$("steps").addEventListener("input", () => drawSummaries()); $("steps").addEventListener("change", () => drawSummaries());
+$("s_points").addEventListener("toggle", () => {
+  if (!shape || !$("working").hidden) return;
+  if ($("s_points").open) show("points"); else if (mode == "points") show(answered ? "result" : "shape");
+});
+$("empty_load").onclick = () => $("points").click(); $("empty_example").onclick = () => $("example").click();
 function drawTask() {
   $("sample_points").href = address("/example", { task, file: "points.csv" });
   $("sample_conditions").href = address("/example", { task, file: "conditions.csv" });
   $("sample_sensors").href = address("/example", { task: "sensors", file: "sensors.csv" });
-  $("measured").hidden = task == "flow";
-  $("sensor_words").textContent = sensors ? T("sensor_words", sensors) : ""; $("drop_sensors").hidden = !sensors;
+  $("measured").hidden = task == "flow"; $("drop_sensors").hidden = !sensors;
   $("numbers_title").textContent = T("numbers_" + task);
   $("heat_line").hidden = task != "flow";
   const warm = task != "flow" || $("heat").checked;
@@ -342,7 +522,7 @@ function drawTask() {
   $("points_problem").textContent = shape && task == "flow" && shape.axes.length == 3 ? T("flat_only") : "";
   $("second").hidden = task != "flow" || !warm;
   $("network_title").textContent = T(task == "flow" && warm ? "flow_network" : "network");
-  drawNetwork(); drawRows();
+  drawNetwork(); drawRows(); drawPlacing(); drawSummaries();
 }
 function drawNetwork() {
   const usual = START.usual.quality[$("quality").value];
@@ -354,10 +534,10 @@ function drawNetwork() {
     return el("label", {}, words, el("input", { type: "text", inputMode: "decimal", placeholder: before, value: store[name] || "", oninput() { store[name] = this.value; touched(); } }));
   }));
   fill($("network"), net, task, [...shown(), ...(sensors && task != "flow" ? ["sensor_weight"] : []), "seed"], task == "flow" ? START.usual.flow_quality[$("quality").value] : usual);
-  fill($("heat_network"), heatNet, "carried", NETWORK, usual);
+  fill($("heat_network"), heatNet, "carried", HEAT_NETWORK, usual);
   // What is typed for the first network is the usual value for the second one.
   const inherit = () => [...$("heat_network").querySelectorAll("input")].forEach((box, i) => {
-    const name = NETWORK.filter(n => n != "activation")[i];
+    const name = HEAT_NETWORK.filter(n => n != "activation")[i];
     box.placeholder = name == "outline_weight" ? START.usual.outline_weight.carried : net[name]?.trim() || usual[name];
   });
   const list = $("heat_network").querySelector("select");
@@ -365,7 +545,7 @@ function drawNetwork() {
   $("network").oninput = inheritAll; $("network").onchange = inheritAll; inheritAll();
 }
 function drawRows() {
-  $("edges").hidden = !shape;
+  $("edges").hidden = !shape; $("edges_wait").hidden = !!shape;
   if (!shape) return;
   const warm = task != "flow" || $("heat").checked, rows = [];
   shape.groups.forEach((group, index) => {
@@ -373,18 +553,18 @@ function drawRows() {
     now.motion ??= { kind: "wall", value: "" };
     now.heat ??= { kind: group.in_file ? "in_file" : "", value: "" };
     const parts = task == "flow" ? (warm ? ["motion", "heat"] : ["motion"]) : ["heat"];
-    parts.forEach((part, line) => {
+    const block = el("div", { className: "group" }, el("b", {}, el("span", { className: "dot", style: `background:${COLORS[index % 10]}` }), group.name));
+    parts.forEach(part => {
       const it = now[part], kinds = part == "motion" ? MOTION : [...(group.in_file && task != "flow" ? ["in_file"] : []), ...HEAT];
       const list = el("select", { ariaLabel: `${group.name}: ${T("kind")}` });
       if (part == "heat" && !kinds.includes(it.kind)) list.append(option("", T("choose"), true));
       list.append(...kinds.map(kind => option(kind, T(kind), kind == it.kind)));
       const box = el("input", { type: "text", value: it.value, ariaLabel: `${group.name}: ${T("value")}`, hidden: SILENT.includes(it.kind),
         oninput() { it.value = this.value; this.classList.remove("wrong"); touched(); } });
-      box.dataset.need = "yes";
       list.onchange = () => { it.kind = list.value; if (part == "motion" && it.kind == "outlet" && !now.heat.kind) { now.heat.kind = "insulated"; } touched(); drawRows(); };
-      rows.push(el("tr", {}, el("td", { className: "name" }, ...(line ? [] : [el("span", { className: "dot", style: `background:${COLORS[index % 10]}` }), group.name])),
-        el("td", {}, list), el("td", {}, el("span", { className: "withunit" }, box, ...(box.hidden ? [] : [el("span", { className: "unit", textContent: T("u_" + it.kind) })])))));
+      block.append(el("div", { className: "pair" }, list, el("span", { className: "withunit" }, box, ...(box.hidden ? [] : [el("span", { className: "unit", textContent: T("u_" + it.kind) })]))));
     });
+    rows.push(block);
   });
   // Redrawing must not take the keyboard away from the list that was just used.
   const before = document.activeElement?.ariaLabel;
@@ -411,9 +591,9 @@ function takeConditions(found) {
 function takeShape(found) {
   shape = found; sensors = null; answered = null; job = null;
   for (const name of Object.keys(chosen)) delete chosen[name];
-  $("outcome").hidden = $("after").hidden = $("view").hidden = $("turning").hidden = true;
   $("result_problem").textContent = $("problem").textContent = $("conditions_problem").textContent = "";
-  drawShapeWords(); showShape();
+  placing.zone = null; placing.near = "";
+  drawShapeWords(); show("shape"); openStep("s_edges");
 }
 function drawShapeWords() {
   const sizes = shape.high.map((h, i) => short(h - shape.low[i])).join(" × ");
@@ -426,10 +606,10 @@ async function setPicture(path, given, words) {
     if (turn != picture) return;  // a newer picture was asked for meanwhile
     URL.revokeObjectURL($("picture").src);
     $("picture").src = URL.createObjectURL(blob); $("picture").alt = words;
-    $("picture").hidden = false; $("empty").hidden = true;
+    $("picture").hidden = false; $("empty").hidden = $("turning").hidden = true;
+    if ($("result_problem").textContent != T("stale")) $("result_problem").textContent = "";
   } catch (error) { if (turn == picture) $("result_problem").textContent = error.message; }
 }
-const showShape = () => setPicture("/shape.png", { shape: shape.shape }, T("p_shape"));
 function showResult() {
   const kind = $("kind").value, solid = answered.shape.axes.length == 3;
   const given = { job: answered.job, view: kind, colors: $("colors").value };
@@ -439,7 +619,6 @@ function showResult() {
   if (kind == "wall") given.group = $("wall").value;
   if (kind == "line") for (const box of $("line_line").querySelectorAll("input")) given[box.name] = box.value;
   if (solid && kind != "line") { given.axis = $("axis").value || answered.thin; given.value = cutPlace(); }
-  $("result_problem").textContent = "";
   $("turning").hidden = kind != "solid"; if (kind == "solid") { $("picture").hidden = true; return loadModel(given); }
   setPicture("/result.png", given, T("p_result"));
 }
@@ -452,9 +631,10 @@ function drawView() {
   const { axes, low, high, middle, groups } = answered.shape, solid = axes.length == 3, flow = answered.task == "flow", warm = !flow || answered.heat;
   const sizes = high.map((h, i) => h - low[i]);
   answered.thin = axes[sizes.indexOf(Math.min(...sizes))];
-  $("view").hidden = false;
   refill($("kind"), (solid ? ["solid", "map", "bands", "lines", "line"] : ["map", "bands", "lines", "arrows", "streams", "line", "wall"])
     .map(kind => [kind, T(kind == "streams" && !flow ? "v_streams_heat" : "v_" + kind)]));
+  $("kinds").replaceChildren(...[...$("kind").options].map(({ value, textContent }) => el("button", { type: "button", textContent, ariaPressed: String(value == $("kind").value),
+    onclick() { $("kind").value = value; $("kind").onchange(); $("kinds").querySelector("[aria-pressed=true]").focus(); } })));
   const kind = $("kind").value, both = flow && answered.heat && ["map", "bands", "lines"].includes(kind);
   // At a wall the speed is known: it is that of the wall.
   refill($("what"), [...(both ? [["", T("both")]] : []),
@@ -547,31 +727,35 @@ function drawModel() {
   canvas.onpointermove = event => { if (from) { turn((event.clientX - from[0]) / 130, (event.clientY - from[1]) / 130); from = [event.clientX, event.clientY]; } };
   canvas.onpointerup = canvas.onpointercancel = () => from = null;
   canvas.onkeydown = event => { const step = { ArrowLeft: [-.12, 0], ArrowRight: [.12, 0], ArrowUp: [0, -.12], ArrowDown: [0, .12] }[event.key]; if (step) { event.preventDefault(); turn(...step); } };
-  addEventListener("resize", redraw);
+  new ResizeObserver(redraw).observe($("stage"));
 }
 function drawOutcome() {
-  const r = answered.report;
-  $("outcome").hidden = $("after").hidden = false;
+  const r = answered.report, words = r.found ? [T("found_more", r.found)] : [], facts = [], parts = Object.entries(r.errors);
   $("verdict").textContent = T(r.status); $("verdict").className = "verdict " + r.status;
   $("found_words").textContent = r.found ? T("found", r.found) : "";
-  const words = [...(r.found ? [T("found_more", r.found)] : []), T("w_" + r.status, percent(r.error), answered.task == "flow" ? T("newton") : "L-BFGS")], parts = Object.entries(r.errors);
-  if (parts.length) words.push(T("parts") + " " + parts.map(([name, e]) => `${T("a_" + name)} ${percent(e)}`).join(", ") + ".");
-  if (answered.reynolds) words.push(T("reynolds", short(+answered.reynolds.toPrecision(3))));
-  if (r.doubt > 0.01) words.push(T("doubt", percent(r.doubt)));
+  $("verdict_words").textContent = [...words, T("w_" + r.status, percent(r.error), answered.task == "flow" && r.errors.temperature != r.error ? T("newton") : "L-BFGS"), ...(answered.own && r.error > 0.01 ? [T("try_auto")] : [])].join(" ");
+  if (answered.reynolds) facts.push(T("reynolds", short(+answered.reynolds.toPrecision(3))));
+  if (r.doubt > 0.01) facts.push(T("doubt", percent(r.doubt)));
   const s = Math.round(r.seconds);
-  words.push(T("took", s < 90 ? `${Math.max(s, 1)} ${T("sec")}` : `${Math.round(s / 60)} ${T("min")}`));
-  $("verdict_words").textContent = words.join(" ");
+  facts.push(T("took", s < 90 ? `${Math.max(s, 1)} ${T("sec")}` : `${Math.round(s / 60)} ${T("min")}`));
+  $("facts").textContent = facts.join(" ");
+  // From 0.1% to 100%, every tenfold step is equally long.
+  const at = e => 100 * Math.max(0, Math.min(1, e == null ? 1 : (Math.log10(Math.max(e, 1e-9)) + 3) / 3));
+  const level = e => e != null && e < 0.01 ? "good" : e != null && e <= 0.05 ? "approximate" : "bad";
+  $("scale").replaceChildren(...(parts.length ? parts : [["temperature", r.error]]).flatMap(([name, e]) => [
+    el("span", { textContent: T("a_" + name) }), el("span", { className: "track " + level(e) }, el("i", { style: `left:${at(e)}%` })), el("b", { className: level(e), textContent: percent(e) })]),
+    el("span", { textContent: T("error_scale"), className: "note" }), el("span", { className: "ends" }, ...[0.01, 0.05].map(e => el("span", { textContent: percent(e).replace(/[.,]0/, ""), style: `left:${at(e)}%` }))), el("span"));
 }
 function touched() { if (answered) $("result_problem").textContent = T("stale"); $("problem").textContent = ""; }
 
 async function loadPoints(file) {
   $("points_problem").textContent = "";
   try { takeShape(await send("/points", { name: file.name }, file)); drawTask(); }
-  catch (error) { $("points_problem").textContent = error.message; }
+  catch (error) { openStep("s_shape"); $("points_problem").textContent = error.message; }
 }
 $("points").onchange = event => { const file = event.target.files[0]; if (file) loadPoints(file); event.target.value = ""; };
 for (const name of ["dragover", "dragleave", "drop"]) document.addEventListener(name, event => {
-  event.preventDefault(); $("drop").classList.toggle("over", name == "dragover");
+  event.preventDefault(); document.body.classList.toggle("over", name == "dragover");
   if (name == "drop" && event.dataTransfer.files[0] && !$("go").disabled) loadPoints(event.dataTransfer.files[0]);
 });
 $("conditions").onchange = async event => {
@@ -584,7 +768,7 @@ $("conditions").onchange = async event => {
 $("example").onclick = async () => {
   $("points_problem").textContent = "";
   try { const found = await send("/example", { task }); takeShape(found); typed[task] = { ...found.fields }; takeConditions(found.conditions); drawTask(); }
-  catch (error) { $("points_problem").textContent = error.message; }
+  catch (error) { openStep("s_shape"); $("points_problem").textContent = error.message; }
 };
 $("sensors").onchange = async event => {
   const file = event.target.files[0]; event.target.value = "";
@@ -596,7 +780,7 @@ $("sensors").onchange = async event => {
 $("drop_sensors").onclick = () => { sensors = null; touched(); drawTask(); };
 $("sensor_example").onclick = async () => {
   $("sensors_problem").textContent = "";
-  try { const found = await send("/example", { task: "sensors" }); task = "solid"; takeShape(found); sensors = found.measured; typed.solid = { ...found.fields }; takeConditions(found.conditions); drawWords(); }
+  try { const found = await send("/example", { task: "sensors" }); task = "solid"; takeShape(found); sensors = found.measured; openStep("measured"); typed.solid = { ...found.fields }; takeConditions(found.conditions); drawWords(); }
   catch (error) { $("sensors_problem").textContent = error.message; }
 };
 $("save_conditions").onclick = () => {
@@ -609,13 +793,15 @@ $("save_conditions").onclick = () => {
 };
 function save(blob, name) { const link = el("a", { href: URL.createObjectURL(blob), download: name }); link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 1000); }
 $("heat").onchange = () => { touched(); drawTask(); };
-$("quality").onchange = () => { typed.quality = $("quality").value; touched(); drawNetwork(); };
+$("quality").onchange = () => { typed.quality = $("quality").value; touched(); drawNetwork(); drawPlacing(); drawSummaries(); if (mode == "points" && shape) show(); };
 $("language").onclick = () => { language = language == "ru" ? "en" : "ru"; localStorage.setItem("easypinn-language", language); drawWords(); };
 const again = () => { drawView(); showResult(); };
 // A scale typed for one quantity makes no sense for another.
 $("what").onchange = $("kind").onchange = () => { $("low").value = $("high").value = ""; again(); };
 for (const name of ["axis", "cut", "wall", "colors", "levels", "low", "high", "with_points"]) $(name).onchange = again;
 $("cut").oninput = () => $("cut_words").textContent = `${short(cutPlace())} ${T("u_length")}`;
+document.addEventListener("click", event => { if (!event.target.closest("#looks")) $("looks").open = false; });
+document.addEventListener("keydown", event => { if (event.key == "Escape") $("looks").open = false; });
 $("ask").onclick = async () => {
   try {
     const place = Object.fromEntries([...$("place").querySelectorAll("input")].map(box => [box.name, box.value]));
@@ -633,18 +819,20 @@ $("form").onsubmit = async event => {
   if ($("go").disabled) return;
   $("problem").textContent = "";
   try {
-    if (!shape) throw new Error(T("need_shape"));
+    if (!shape) { openStep("s_shape"); throw new Error(T("need_shape")); }
     if (task == "flow" && shape.axes.length == 3) throw new Error(T("flat_only"));
-    const rows = conditions();
+    let rows;
+    try { rows = conditions(); } catch (error) { openStep("s_edges"); throw error; }
     const empty = [...$("numbers").querySelectorAll("input"), ...$("rows").querySelectorAll("input:not([hidden])")].filter(box => !box.value.trim());
     empty.forEach(box => box.classList.add("wrong"));
-    if (empty.length) { empty[0].focus(); throw new Error(T("need_fields")); }
+    if (empty.length) { openStep(empty[0].closest("details").id); empty[0].focus(); throw new Error(T("need_fields")); }
     const unknown = task != "flow" && (typed[task].conductivity.trim() == "?" || rows.some(row => row.value == "?"));
     if (unknown && !sensors) throw new Error(T("need_sensors"));
     if (sensors && task != "flow" && !unknown) throw new Error(T("need_unknown"));
-    const { seed, sensor_weight } = net, settings = Object.fromEntries(shown().map(name => [name, net[name] || ""])), warm = task == "flow" && $("heat").checked;
-    const order = { shape: shape.shape, task, fields: typed[task], conditions: rows, heat: warm, quality: $("quality").value, seed, sensors: unknown ? sensors.sensors : null, settings: unknown ? { ...settings, sensor_weight } : settings, heat_settings: heatNet };
-    asked = { shape, task, heat: warm, wall: rows.findLast(row => row.type == "wall")?.group };
+    if (placing.zone && placed().zone.flat().some(end => !end.trim())) { openStep("s_points"); throw new Error(T("need_zone")); }
+    const { seed, sensor_weight } = net, settings = Object.fromEntries([...shown(), "points"].map(name => [name, net[name] || ""])), warm = task == "flow" && $("heat").checked;
+    const order = { shape: shape.shape, task, fields: typed[task], conditions: rows, heat: warm, quality: $("quality").value, seed, sensors: unknown ? sensors.sensors : null, settings: unknown ? { ...settings, sensor_weight } : settings, heat_settings: heatNet, placing: placed() }, own = placed().layout != "auto" || !!placing.zone;
+    asked = { shape, task, heat: warm, own, wall: rows.findLast(row => row.type == "wall")?.group };
     busy(true);
     const begun = await send("/solve", {}, JSON.stringify(order));
     job = begun.job; Object.assign(asked, { job, reynolds: begun.reynolds });
@@ -652,12 +840,12 @@ $("form").onsubmit = async event => {
   } catch (error) { busy(false); $("problem").textContent = error.message; }
 };
 function busy(on) {
-  $("go").disabled = $("points").disabled = $("example").disabled = $("sensor_example").disabled = on; $("working").hidden = !on;
+  $("go").disabled = $("points").disabled = $("example").disabled = $("sensor_example").disabled = $("empty_load").disabled = $("empty_example").disabled = on; $("working").hidden = !on;
   $("stop").disabled = false;
   if (on) {
     answered = null; $("told").textContent = $("result_problem").textContent = ""; $("filled").style.clipPath = ""; $("working_words").textContent = T("working", 1, asked.heat ? 2 : 1, 0);
-    $("outcome").hidden = $("after").hidden = $("view").hidden = $("turning").hidden = true; showShape();
-    if (innerWidth <= 960) $("working").scrollIntoView();
+    show(mode == "result" ? "shape" : mode);
+    if (innerWidth <= 860) $("working").scrollIntoView();
   }
 }
 async function follow() {
@@ -672,7 +860,7 @@ async function follow() {
     }
     busy(false);
     if (r.state == "done") { answered = { ...asked, report: r }; for (const name of ["kind", "what", "axis", "wall"]) $(name).replaceChildren();
-      $("line_line").replaceChildren(); $("low").value = $("high").value = $("levels").value = ""; drawOutcome(); drawView(); showResult(); if (innerWidth <= 960) $("outcome").scrollIntoView(); }
+      $("line_line").replaceChildren(); $("low").value = $("high").value = $("levels").value = ""; drawOutcome(); drawView(); show("result"); if (innerWidth <= 860) $("bar").scrollIntoView(); }
     else $("problem").textContent = r.state == "stopped" ? T("stopped") : r.message;
     return;
   }

@@ -27,6 +27,7 @@ class Problem:
     _hints = ()
     _waviness = (1.0, 1.0)
     _extra_settings = {}  # settings of solve() that only this problem has
+    _more_settings = ()  # names of settings that a subclass reads itself
     _reference_doubt = 0.0  # how inexact the classical solver itself may be
     _quantity = "temperature"
     _quality = None  # usual settings, if not the common ones
@@ -42,7 +43,9 @@ class Problem:
         layers, neurons (in each layer), points (where the equation is checked),
         adam_steps, lbfgs_steps (0 switches that optimizer off), learning_rate,
         activation ("tanh", "sin" or "swish"). For shapes from CSV also
-        outline_weight: how much more the conditions count than the equation.
+        outline_weight: how much more the conditions count than the equation;
+        layout ("auto", "even", "grid", "walls"), near, zone and zone_share: how the
+        points are placed, see show_points() and placing.py.
         """
         settings, extra = self._read_settings(quality, network_settings)
         if not quiet:
@@ -78,7 +81,7 @@ class Problem:
         extra = {}
         for name, usual in self._extra_settings.items():
             extra[name] = number(name, network_settings.pop(name, usual), positive=True)
-        known = [item.name for item in fields(Settings) if self._quality or item.name != "newton_steps"] + list(extra)
+        known = [item.name for item in fields(Settings) if self._quality or item.name != "newton_steps"] + list(extra) + list(self._more_settings)
         for name in network_settings:
             if name not in known:
                 fail("unknown_setting", name=name, known=", ".join(known))

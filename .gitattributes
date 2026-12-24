@@ -1,0 +1,4 @@
+* text=auto
+*.command text eol=lf
+*.bat text eol=crlf
+*.csv -text

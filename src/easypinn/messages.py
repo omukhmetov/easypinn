@@ -386,6 +386,27 @@ _TEXTS = {
     "flat_wall_only": {"en": "The graph along a wall works for flat shapes only. For a solid shape use the graph along a line.", "ru": "График вдоль стенки есть только для плоских форм. Для объёмной формы возьмите график по линии."},
     "flat_view_only": {"en": "{view} works for flat shapes only.", "ru": "{view} работает только для плоских форм."},
     "choose_from": {"en": "{name}: unknown value {value}. You can use: {known}.", "ru": "{name}: незнакомое значение {value}. Можно: {known}."},
+    "training_points": {"en": "training points: {count}", "ru": "точек обучения: {count}"},
+    "near_needs_walls": {
+        "en": 'near="group" works only together with layout="walls".',
+        "ru": 'near="группа" работает только вместе с layout="walls".',
+    },
+    "share_needs_zone": {
+        "en": "zone_share needs a zone, such as zone=((0.8, 1.2), (0, 0.5)).",
+        "ru": "Для zone_share нужна зона, например zone=((0.8, 1.2), (0, 0.5)).",
+    },
+    "zone_share": {
+        "en": "zone_share must lie between 0 and 1; you passed {value}.",
+        "ru": "zone_share: нужно число между 0 и 1, вы передали {value}.",
+    },
+    "bad_zone": {
+        "en": "The zone needs {count} pairs of limits, one for each axis ({axes}), the smaller number first.",
+        "ru": "Для зоны нужно {count} пары границ, по одной на каждую ось ({axes}), сначала меньшее число.",
+    },
+    "zone_misses": {
+        "en": "The zone with more points does not touch the shape.",
+        "ru": "Зона с более частыми точками не попадает на форму.",
+    },
     "no_wall": {
         "en": 'Group "{group}" has no edge of the outline of its own.',
         "ru": 'У группы "{group}" нет своего участка границы.',
