@@ -32,6 +32,7 @@ class Problem:
     _quantity = "temperature"
     _quality = None  # usual settings, if not the common ones
     _unknowns = 0  # numbers to find from measurements
+    _begin = None  # sets the first weights of the network in a special way
     _found_error = 0.0  # how far the found number is from the classical estimate
 
     def solve(self, quality="normal", seed=0, quiet=False, **network_settings):
@@ -51,7 +52,7 @@ class Problem:
         if not quiet:
             print(self._announce(settings), flush=True)
         network = train(partial(self._make_residual, **extra), settings, seed, self._waviness,
-                        unknowns=self._unknowns)
+                        unknowns=self._unknowns, begin=self._begin)
         self = self._settle(network)
 
         def function(*place):
@@ -63,9 +64,15 @@ class Problem:
         result = self._result_type(self, function, error)
         if not quiet:
             print(result.message())
-            if self._reference_doubt > 0.01:
-                print(text("rough_reference", error=percent(self._reference_doubt)))
+            for note in self._notes():
+                print(note)
         return result
+
+    def _notes(self):
+        """What the user must know about the answer besides its error."""
+        if self._reference_doubt > 0.01:
+            return [text("rough_reference", error=percent(self._reference_doubt))]
+        return []
 
     def _announce(self, settings):
         given = asdict(settings)

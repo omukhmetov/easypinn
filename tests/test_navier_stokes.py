@@ -12,6 +12,7 @@ import pytest
 import torch
 
 from easypinn import EasyPinnError, FlowShape, Geometry, make_channel_template, make_flow_template, mesh
+from easypinn.balance import Balance, Cells, Part
 from easypinn.fluid import solve_flow
 
 CHANNEL = {"inlet": {"speed": "1.5*(1-4*y^2)"}, "walls": {"wall": True}, "outlet": {"outlet": True}}
@@ -41,12 +42,13 @@ def test_classical_solver_against_kovasznay_flow(channel):
     edge = {tuple(face) for face in shape.faces.tolist()}
     held = set(shape.faces.ravel().tolist())
     held |= {len(shape.nodes) + i for i, pair in enumerate(pairs.tolist()) if tuple(pair) in edge}
-    velocity, pressure, reached = solve_flow(
+    velocity, pressure, reached, _ = solve_flow(
         shape.nodes, shape.cells, middle, len(places), 1 / reynolds, 1, {i: exact[i] for i in held}, True
     )
-    assert reached and np.abs(velocity - exact).max() < 2e-3
-    wanted = (1 - np.exp(2 * rate * shape.nodes[:, 0])) / 2
-    assert np.std(pressure - wanted) < 0.02 * np.std(wanted)
+    used = np.unique(shape.cells)  # a point that almost touches the outline is in no cell
+    assert reached == 1 and np.abs(velocity - exact)[used].max() < 2e-3
+    wanted = (1 - np.exp(2 * rate * shape.nodes[used, 0])) / 2
+    assert np.std(pressure[used] - wanted) < 0.02 * np.std(wanted)
 
 
 def test_channel_flow_against_exact_solution(channel):
@@ -123,19 +125,93 @@ def test_copies_of_the_weights_give_the_same_answer():
     torch.manual_seed(0)
     network = Network(replace(FLOW_QUALITY["fast"], layers=2, neurons=5), (1.0, 1.5), 2)
     torch.nn.init.normal_(network.layers[-1].weight)
-    x, y = torch.rand(2, 7, dtype=torch.float64)
-    for one, other in zip(network.with_third_derivatives(x, y), _Separate(network).with_third_derivatives(x, y)):
-        assert torch.allclose(one, other, atol=1e-12)
+    x, y = torch.rand(2, 8, dtype=torch.float64)
+    for one, other in zip(network.with_second_derivatives(x, y), _Separate(network, 2).with_second_derivatives(x, y)):
+        assert torch.allclose(one, other.to(one.dtype), atol=1e-5)
 
-    def rows(net, share):
-        h, d = net.with_third_derivatives(x, y)
-        return [torch.stack([d[8, :, 0] * h[:, 1], d[3, :, 0]])]
+    def rows(net, share, piece):
+        h, d = net.with_second_derivatives(x, y)
+        return torch.stack([d[4, :, 0] * h[:, 1], d[3, :, 0]])
 
-    miss, slopes = _slopes(network, rows, 1.0)
+    part = Part(rows)
+    miss, push, square = _slopes(network, [part], 1.0)
     parameters = list(network.parameters())
-    wanted = torch.autograd.grad(rows(network, 1.0)[0][0, 4], parameters)
-    assert torch.allclose(slopes[4], torch.cat([part.reshape(-1) for part in wanted]))
-    assert miss[4] == pytest.approx(rows(network, 1.0)[0][0, 4].item())
+    now = part.misses(network, 1.0)
+    assert miss == pytest.approx(float((now @ now).detach()))
+    slopes = torch.cat([part.flatten(1) for part in torch.autograd.functional.jacobian(
+        lambda *new: _with(network, new, rows), tuple(p.detach().clone() for p in parameters)
+    )], 1)
+    assert torch.allclose(push, slopes.T @ now, rtol=1e-4, atol=1e-4)
+    assert torch.allclose(square, slopes.T @ slopes, rtol=1e-4, atol=1e-3)
+
+
+def _with(network, weights, rows):
+    from torch.func import functional_call
+
+    class Asked(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.network = network
+
+        def forward(self):
+            return rows(self.network, 1.0, 0).reshape(-1)
+
+    names = [f"network.{name}" for name, _ in network.named_parameters()]
+    return functional_call(Asked(), dict(zip(names, weights)), ())
+
+
+def test_balance_of_forces_is_zero_for_an_exact_flow(channel):
+    """Between two walls the push of the pressure and the drag of the walls cancel in every cell."""
+    shape = Geometry(channel)
+    places = np.random.default_rng(0).uniform(shape.nodes.min(0), shape.nodes.max(0), (300, 2))
+    cells = Cells(shape, places)
+    assert cells.size.sum() == pytest.approx(mesh.measures(shape.nodes, shape.cells).sum(), rel=1e-6)
+    x, y = torch.from_numpy(cells.places.T)
+
+    def forces(right):
+        def compute(network, share, piece):
+            cut = slice(3 * balance.cuts[piece][0], 3 * (balance.cuts[piece][-1] + 1))
+            press, drag = -right * 12 * x[cut], -12 * y[cut]
+            return torch.stack([-press, drag, -press]).unflatten(1, (-1, 3)).mean(2)
+        return compute
+
+    sizes = []
+    for right in (1.0, 1.1):
+        balance = Balance(forces(right), cells, np.arange(cells.border), 1.0, 1.0, ((0, 1), (1, 2)))
+        sizes.append(float(balance.misses(None, 1.0).norm()))
+    assert sizes[0] < 1e-9 and sizes[1] > 0.01
+
+
+def test_flow_around_a_cylinder_swings_as_known(tmp_path):
+    """The benchmark of Schaefer and Turek: steady at Reynolds number 20, a period of 0.33 s at 100."""
+    angles = np.linspace(0, 2 * np.pi, 36, endpoint=False)
+    rows = [(0.2 + 0.05 * np.cos(a), 0.2 + 0.05 * np.sin(a), "cylinder") for a in angles]
+    along, up = np.linspace(0, 1.2, 61), np.linspace(0, 0.41, 21)
+    rows += [(x, y, "walls") for x in along for y in (0, 0.41)]
+    rows += [(x, y, name) for y in up[1:-1] for x, name in ((0, "in"), (1.2, "out"))]
+    grid = np.random.default_rng(1).uniform((0, 0), (1.2, 0.41), (9000, 2))
+    away = np.hypot(grid[:, 0] - 0.2, grid[:, 1] - 0.2)
+    kept = []
+    for place, distance in zip(grid, away):  # denser near the cylinder and behind it
+        gap = 0.008 + 0.012 * min(1, max(0, distance - 0.05) / 0.3)
+        if distance > 0.056 and 0.008 < place[1] < 0.402 and 0.01 < place[0] < 1.19:
+            if not kept or np.min(np.hypot(*(np.array(kept) - place).T)) > gap:
+                kept.append(place)
+    file = tmp_path / "cylinder.csv"
+    file.write_text("x,y,group\n" + "\n".join(f"{x},{y},{g}" for x, y, g in rows + [(*p, "") for p in kept]))
+
+    def flow(speed):
+        problem = FlowShape(file, {"in": {"speed": f"{speed}*4*y*(0.41-y)/0.41^2"}, "out": {"outlet": True}}, viscosity=1e-3)
+        problem._reference()
+        return problem._growth
+
+    assert flow(0.3)[0] < 0
+    problem = FlowShape(file, {"in": {"speed": "1.5*4*y*(0.41-y)/0.41^2"}, "out": {"outlet": True}}, viscosity=1e-3)
+    problem._reference()
+    growth, swing = problem._growth
+    assert growth > 0
+    assert 2 * np.pi / swing * problem._width / problem._speed == pytest.approx(0.33, rel=0.25)
+    assert "swing from side to side" in " ".join(problem._notes())
 
 
 @pytest.fixture(scope="module")

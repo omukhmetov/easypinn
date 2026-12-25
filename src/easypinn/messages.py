@@ -265,6 +265,36 @@ _TEXTS = {
         "ru": "Контрольный расчёт не нашёл установившегося течения (число Рейнольдса {value}). Такой быстрый поток "
         "обычно всё время меняется. Уменьшите скорость, увеличьте вязкость или добавьте точек.",
     },
+    "not_steady_above": {
+        "en": "The reference solver found no steady flow at Reynolds number {value}: such a fast flow usually keeps "
+        "changing with time. It found one up to about {found}. Change one of these: the highest speed at most {speed} m/s, "
+        "or the viscosity at least {viscosity} Pa·s. More points in the file may help too.",
+        "ru": "Контрольный расчёт не нашёл установившегося течения при числе Рейнольдса {value}: такой быстрый поток "
+        "обычно всё время меняется. Оно нашлось примерно до {found}. Измените что-то одно: наибольшая скорость не больше "
+        "{speed} м/с или вязкость не меньше {viscosity} Па·с. Может помочь и больше точек в файле.",
+    },
+    "swings": {
+        "en": "Important: a real flow like this does not stay steady. It will swing from side to side about every {period} s. "
+        "The picture shows the steady flow that it swings around. For a flow that really settles, lower the speed or raise the viscosity.",
+        "ru": "Важно: в жизни такой поток не устоится, он будет раскачиваться примерно раз в {period} с. На картинке "
+        "установившееся течение, вокруг которого он качается. Чтобы поток правда устоялся, уменьшите скорость или увеличьте вязкость.",
+    },
+    "leans": {
+        "en": "Important: a real flow like this will not keep this form. A small push makes it lean, usually to one of the walls. "
+        "For a flow that keeps its form, lower the speed or raise the viscosity.",
+        "ru": "Важно: в жизни такой поток не сохранит эту форму. От малейшего толчка он отклонится, обычно к одной из стенок. "
+        "Чтобы форма была устойчивой, уменьшите скорость или увеличьте вязкость.",
+    },
+    "turbulent": {
+        "en": "Important: at Reynolds number {value} real flows are usually turbulent. This calculation knows only smooth flow.",
+        "ru": "Важно: при числе Рейнольдса {value} настоящий поток обычно турбулентный. Этот расчёт умеет только плавное течение.",
+    },
+    "sharp_pressure": {
+        "en": "Note: at sharp edges the exact pressure has no limit, for example near {place}. The pressure was not compared "
+        "in {count} of {total} places there; do not read its value at the edge itself.",
+        "ru": "Замечание: на острых кромках точное давление ничем не ограничено, например около {place}. В {count} местах из "
+        "{total} давление там не сравнивалось; значению на самой кромке не верьте.",
+    },
     "what_to_draw": {
         "en": "Cannot draw {value}. You can draw: {known}.",
         "ru": "Не могу нарисовать {value}. Можно: {known}.",

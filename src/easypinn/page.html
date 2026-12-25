@@ -122,7 +122,8 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; overf
 #outcome { border-top: 1px solid var(--line); padding: 14px 24px 16px; }
 #judged { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 400px); gap: 8px 36px; }
 .verdict { font: 600 23px/1.2 var(--head); margin: 0 0 4px; }
-#verdict_words, #facts { font-size: 14.5px; margin-bottom: 4px; max-width: 72ch; }
+#notes p { margin: 0 0 4px; }
+#verdict_words, #facts, #notes { font-size: 14.5px; margin-bottom: 4px; max-width: 72ch; }
 #found_words { font-size: 17px; margin-bottom: 4px; } #found_words:empty, #facts:empty { display: none; }
 .good { color: var(--good); } .approximate { color: var(--mid); } .bad { color: var(--bad); }
 /* The scale of trust: how far each answer is from the reference calculation. */
@@ -258,7 +259,7 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; overf
   <p class="problem" id="result_problem" role="alert"></p>
   <div id="outcome" hidden>
     <div id="judged">
-      <div><p class="verdict" id="verdict" role="status"></p><p id="found_words"></p><p id="verdict_words"></p><p class="note" id="facts"></p></div>
+      <div><p class="verdict" id="verdict" role="status"></p><p id="found_words"></p><p id="verdict_words"></p><div id="notes"></div><p class="note" id="facts"></p></div>
       <div class="scale" id="scale"></div>
     </div>
     <div class="tools" id="after">
@@ -288,7 +289,7 @@ const WORDS = {
     m_shape: "Форма", m_points: "Точки обучения", m_result: "Результат", s_groups: (n, left) => left ? `осталось выбрать: ${left}` : `групп: ${n}`, s_empty: n => `осталось заполнить: ${n}`, s_changed: n => n ? `изменено настроек: ${n}` : "обычные настройки", s_none: "не заданы",
     inside_points: "Точки внутри формы", points_note: "В этих точках нейросеть учится выполнять уравнение. Они не из points.csv: тот файл задаёт саму форму и контрольный расчёт.",
     points_count: "Сколько точек", l_auto: "Автоматически", l_even: "Равномерно", l_grid: "Ровной сеткой", l_walls: "Гуще у стенок", near: "У какой стенки", near_all: "у всех", zone: "Гуще в выбранной зоне", zone_share: "Доля точек в зоне, %",
-    points_advice: "Больше точек: обычно точнее, но дольше. Своя расстановка бывает и хуже обычной, поэтому смотрите на шкалу ошибки после расчёта.", zone_short: "зона", grid_flow: "Для тонкого тела сетка не годится: в нашей проверке у крыла ошибка скорости выросла с 1% до 7%. В канале с трубой сетка справилась хорошо.", try_auto: "Точки расставлены по-своему: сравните с расстановкой «Автоматически», обычно она надёжнее.", need_zone: "Укажите границы зоны числами, меньшее слева.",
+    points_advice: "Больше точек: обычно точнее, но дольше. Своя расстановка бывает и хуже обычной, поэтому смотрите на шкалу ошибки после расчёта.", zone_short: "зона", grid_flow: "Для тонкого тела сетка хуже: в нашей проверке у крыла ошибка давления выросла с 4,8% до 6,8%. В канале с трубой сетка справилась хорошо.", try_auto: "Точки расставлены по-своему: сравните с расстановкой «Автоматически», обычно она надёжнее.", need_zone: "Укажите границы зоны числами, меньшее слева.",
     numbers_solid: "Свойства материала", numbers_carried: "Свойства жидкости и скорость", numbers_flow: "Свойства жидкости",
     conductivity: "Теплопроводность", source: "Источник тепла внутри", density: "Плотность", heat_capacity: "Теплоёмкость", viscosity: "Вязкость (динамическая)",
     speed_x: "Скорость по x", speed_y: "Скорость по y", speed_z: "Скорость по z",
@@ -311,7 +312,7 @@ const WORDS = {
     w_good: e => `Отличие от контрольного расчёта ${e}.`,
     w_approximate: (e, steps) => `Отличие от контрольного расчёта ${e}. Чтобы получить точнее, выберите высокую точность или увеличьте число шагов ${steps}.`,
     w_bad: (e, steps) => `Отличие от контрольного расчёта ${e}. Не делайте выводов по этой картинке. Выберите высокую точность, увеличьте число шагов ${steps} или уменьшите скорость потока, если он есть.`,
-    parts: "По отдельности:", took: s => `Расчёт занял ${s}.`, error_scale: "ошибка", sec: "с", min: "мин", doubt: e => `Сам контрольный расчёт может ошибаться примерно на ${e}: добавьте точек в файл.`,
+    parts: "По отдельности:", took: s => `Расчёт занял ${s}.`, error_scale: "ошибка", sec: "с", min: "мин",
     unclear: "неизвестно, числа слишком велики", reynolds: r => `Число Рейнольдса: ${r}.`,
     show: "Величина", both: "скорость и температура", newton: "Ньютона", s_speed: "скорость", s_pressure: "давление", s_temperature: "температура", s_heat_flux: "тепловой поток", s_vorticity: "завихренность",
     view: "Вид", v_solid: "В объёме", v_map: "Карта", v_bands: "Полосы", v_lines: "Изолинии", v_arrows: "Стрелки", v_streams: "Линии тока", v_streams_heat: "Линии потока тепла", v_line: "График по линии", v_wall: "График по стенке",
@@ -340,7 +341,7 @@ const WORDS = {
     m_shape: "Shape", m_points: "Training points", m_result: "Result", s_groups: (n, left) => left ? `left to choose: ${left}` : `groups: ${n}`, s_empty: n => `left to fill in: ${n}`, s_changed: n => n ? `settings changed: ${n}` : "usual settings", s_none: "none",
     inside_points: "Points inside the shape", points_note: "At these points the network learns to satisfy the equation. They are not from points.csv: that file gives the shape itself and the reference calculation.",
     points_count: "How many points", l_auto: "Automatic", l_even: "Evenly", l_grid: "In a grid", l_walls: "Denser at walls", near: "At which wall", near_all: "all of them", zone: "Denser in a zone", zone_share: "Share of points in the zone, %",
-    points_advice: "More points are usually more accurate but slower. Your own placement can also be worse than the usual one, so look at the error scale after the calculation.", zone_short: "zone", grid_flow: "A grid does not suit a thin body: in our check the error of the speed around a wing grew from 1% to 7%. In a channel with a pipe the grid did well.", try_auto: "You placed the points your own way: compare with the automatic placement, which is usually safer.", need_zone: "Give the limits of the zone as numbers, the smaller one first.",
+    points_advice: "More points are usually more accurate but slower. Your own placement can also be worse than the usual one, so look at the error scale after the calculation.", zone_short: "zone", grid_flow: "A grid is worse for a thin body: in our check the error of the pressure around a wing grew from 4.8% to 6.8%. In a channel with a pipe the grid did well.", try_auto: "You placed the points your own way: compare with the automatic placement, which is usually safer.", need_zone: "Give the limits of the zone as numbers, the smaller one first.",
     numbers_solid: "Material", numbers_carried: "Fluid and its speed", numbers_flow: "Fluid",
     conductivity: "Thermal conductivity", source: "Heat source inside", density: "Density", heat_capacity: "Heat capacity", viscosity: "Dynamic viscosity",
     speed_x: "Speed along x", speed_y: "Speed along y", speed_z: "Speed along z",
@@ -363,7 +364,7 @@ const WORDS = {
     w_good: e => `Difference from the reference calculation: ${e}.`,
     w_approximate: (e, steps) => `Difference from the reference calculation: ${e}. For a better answer choose high accuracy or more ${steps} steps.`,
     w_bad: (e, steps) => `Difference from the reference calculation: ${e}. Do not draw conclusions from this picture. Choose high accuracy, more ${steps} steps or a slower flow, if there is one.`,
-    parts: "Separately:", took: s => `The calculation took ${s}.`, error_scale: "error", sec: "s", min: "min", doubt: e => `The reference calculation itself may be off by about ${e}: add points to the file.`,
+    parts: "Separately:", took: s => `The calculation took ${s}.`, error_scale: "error", sec: "s", min: "min",
     unclear: "unknown, the numbers are too large", reynolds: r => `Reynolds number: ${r}.`,
     show: "Quantity", both: "speed and temperature", newton: "Newton", s_speed: "speed", s_pressure: "pressure", s_temperature: "temperature", s_heat_flux: "heat flux", s_vorticity: "vorticity",
     view: "View", v_solid: "In 3D", v_map: "Map", v_bands: "Bands", v_lines: "Contour lines", v_arrows: "Arrows", v_streams: "Streamlines", v_streams_heat: "Heat paths", v_line: "Graph along a line", v_wall: "Graph along a wall",
@@ -380,7 +381,7 @@ const WORDS = {
 const $ = id => document.getElementById(id);
 const COLORS = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b", "#e377c2", "#7f7f7f", "#bcbd22", "#17becf"];
 const FIELDS = { solid: ["conductivity", "source"], carried: ["conductivity", "density", "heat_capacity", "source"], flow: ["viscosity", "density", "conductivity", "heat_capacity"] };
-const HEAT_NETWORK = ["layers", "neurons", "points", "adam_steps", "lbfgs_steps", "learning_rate", "activation", "outline_weight"];
+const HEAT_NETWORK = ["layers", "neurons", "newton_steps", "points", "adam_steps", "lbfgs_steps", "learning_rate", "activation", "outline_weight"];
 const NETWORK = ["layers", "neurons", "adam_steps", "lbfgs_steps", "learning_rate", "activation", "outline_weight"];
 const shown = () => task == "flow" ? ["layers", "neurons", "newton_steps", ...NETWORK.slice(2)] : NETWORK;
 const MOTION = ["wall", "speed", "outlet", "velocity_x", "velocity_y"], HEAT = ["temperature", "flux", "insulated"];
@@ -534,14 +535,15 @@ function drawNetwork() {
     return el("label", {}, words, el("input", { type: "text", inputMode: "decimal", placeholder: before, value: store[name] || "", oninput() { store[name] = this.value; touched(); } }));
   }));
   fill($("network"), net, task, [...shown(), ...(sensors && task != "flow" ? ["sensor_weight"] : []), "seed"], task == "flow" ? START.usual.flow_quality[$("quality").value] : usual);
-  fill($("heat_network"), heatNet, "carried", HEAT_NETWORK, usual);
+  const warm = START.usual.heat_quality[$("quality").value];
+  fill($("heat_network"), heatNet, "heat", HEAT_NETWORK, warm);
   // What is typed for the first network is the usual value for the second one.
   const inherit = () => [...$("heat_network").querySelectorAll("input")].forEach((box, i) => {
     const name = HEAT_NETWORK.filter(n => n != "activation")[i];
-    box.placeholder = name == "outline_weight" ? START.usual.outline_weight.carried : net[name]?.trim() || usual[name];
+    box.placeholder = name == "outline_weight" ? START.usual.outline_weight.heat : name == "newton_steps" ? warm[name] : net[name]?.trim() || warm[name];
   });
   const list = $("heat_network").querySelector("select");
-  const inheritAll = () => { inherit(); list.options[0].textContent = `${T("as_usual")} (${net.activation || usual.activation})`; };
+  const inheritAll = () => { inherit(); list.options[0].textContent = `${T("as_usual")} (${net.activation || warm.activation})`; };
   $("network").oninput = inheritAll; $("network").onchange = inheritAll; inheritAll();
 }
 function drawRows() {
@@ -733,12 +735,12 @@ function drawOutcome() {
   const r = answered.report, words = r.found ? [T("found_more", r.found)] : [], facts = [], parts = Object.entries(r.errors);
   $("verdict").textContent = T(r.status); $("verdict").className = "verdict " + r.status;
   $("found_words").textContent = r.found ? T("found", r.found) : "";
-  $("verdict_words").textContent = [...words, T("w_" + r.status, percent(r.error), answered.task == "flow" && r.errors.temperature != r.error ? T("newton") : "L-BFGS"), ...(answered.own && r.error > 0.01 ? [T("try_auto")] : [])].join(" ");
+  $("verdict_words").textContent = [...words, T("w_" + r.status, percent(r.error), answered.task == "flow" ? T("newton") : "L-BFGS"), ...(answered.own && r.error > 0.01 ? [T("try_auto")] : [])].join(" ");
   if (answered.reynolds) facts.push(T("reynolds", short(+answered.reynolds.toPrecision(3))));
-  if (r.doubt > 0.01) facts.push(T("doubt", percent(r.doubt)));
   const s = Math.round(r.seconds);
   facts.push(T("took", s < 90 ? `${Math.max(s, 1)} ${T("sec")}` : `${Math.round(s / 60)} ${T("min")}`));
   $("facts").textContent = facts.join(" ");
+  $("notes").replaceChildren(...r.notes.map(note => el("p", { textContent: note })));
   // From 0.1% to 100%, every tenfold step is equally long.
   const at = e => 100 * Math.max(0, Math.min(1, e == null ? 1 : (Math.log10(Math.max(e, 1e-9)) + 3) / 3));
   const level = e => e != null && e < 0.01 ? "good" : e != null && e <= 0.05 ? "approximate" : "bad";

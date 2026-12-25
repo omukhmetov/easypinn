@@ -1,0 +1,148 @@
+"""The balance of forces and of heat, summed over small cells between the training points.
+
+At a sharp edge the terms of the equation grow without limit, so a network that
+looks at them in single points is misled there. Sums over the cells around a point
+stay finite: what goes in must come out. All these sums together count as much as
+the false motion, or the false heat, that they would cause.
+"""
+
+import warnings
+
+import numpy as np
+import torch
+from scipy.sparse import coo_matrix
+from scipy.spatial import Delaunay
+
+from . import mesh
+from .inputs import DTYPE
+
+_PIECE = 1200  # cells looked at together: more would need much memory
+_SHARES = np.full((3, 3), 1 / 6) + np.eye(3) / 2
+AT_ONCE = len(_SHARES)  # places in each cell
+
+
+class Part:
+    """One kind of condition that Newton's steps look at.
+
+    compute(network, share, piece) gives a table with a row for each condition and a
+    column for each place; it asks the network once. pieces: into how many tables it is cut.
+    together: how many places in a row are summed up. gather(piece, numbers) turns the
+    numbers of a table, one below the other, into misses, and weigh changes them so
+    that the sum of their squares counts.
+    """
+
+    pieces, together = 1, 1
+
+    def __init__(self, compute):
+        self.compute = compute
+
+    def gather(self, piece, numbers):
+        return numbers
+
+    def weigh(self, misses):
+        return misses
+
+    def misses(self, network, share):
+        """All weighed misses for these weights of the network."""
+        return self.weigh(sum(
+            self.gather(k, self.compute(network, share, k).reshape(-1, 1)) for k in range(self.pieces)
+        ))[:, 0]
+
+
+class Alike(Part):
+    """Numbers that must all be the same within each chain; what they are is not known."""
+
+    def __init__(self, compute, chain):
+        super().__init__(compute)
+        self._chain = torch.from_numpy(chain)
+        self._count = torch.bincount(self._chain)[:, None]
+
+    def gather(self, piece, numbers):
+        sums = torch.zeros(len(self._count), numbers.shape[1], dtype=numbers.dtype)
+        return numbers - (sums.index_add_(0, self._chain, numbers) / self._count)[self._chain]
+
+
+class Cells:
+    """Triangles between the outline of a flat shape and the given places inside it."""
+
+    def __init__(self, shape, places):
+        places = places[~shape.hugs(places)]
+        border = np.unique(shape.faces)
+        nodes = np.vstack([shape.nodes[border], places])
+        cells = Delaunay(nodes).simplices
+        cells = cells[shape.encloses(nodes[cells].mean(1))]
+        size = mesh.measures(nodes, cells)
+        good = size > 1e-6 * np.median(size)
+        self.nodes, self.cells, self.size = nodes, cells[good], size[good]
+        self.border = len(border)  # these nodes come first
+        self.numbers = np.full(len(shape.nodes), -1)
+        self.numbers[border] = np.arange(len(border))  # from the shape's nodes to ours
+        self.places = (_SHARES @ nodes[self.cells]).reshape(-1, 2)
+        system = np.concatenate([np.ones((len(self.cells), 3, 1)), nodes[self.cells]], axis=2)
+        self.slopes = np.linalg.inv(system)[:, 1:, :]  # of the function that is 1 at one node
+
+
+class Balance(Part):
+    """Sums over the cells around each node, except the `held` ones where the answer is given.
+
+    compute gives, for each place in a cell, `across` pairs of numbers: what goes along x
+    and along y; and if sources is set, one more row with what appears there.
+    carried: how fast the flow takes the quantity along through each cell, compared with
+    how fast it spreads by itself. A miss that is soon carried away counts less.
+    """
+
+    together = AT_ONCE
+
+    def __init__(self, compute, cells, held, unit, strength, link, sources=False, load=None, carried=None):
+        super().__init__(compute)
+        nodes, size = cells.nodes, cells.size
+        free = np.setdiff1d(np.unique(cells.cells), held)
+        number = np.full(len(nodes), -1)
+        number[free] = np.arange(len(free))
+        rows, columns = number[cells.cells].ravel(), np.repeat(np.arange(len(size)), 3)
+        own = rows >= 0
+
+        def table(values):
+            return coo_matrix((values.ravel()[own], (rows[own], columns[own])), (len(free), len(size))).tocsr()
+
+        slopes = [table(cells.slopes[:, axis] * size[:, None] * unit) for axis in range(2)]
+        stiff = sum(part @ coo_matrix((1 / size, (range(len(size)),) * 2)).tocsr() @ part.T for part in slopes)
+        if carried is not None:
+            along = sum(part @ coo_matrix((speed / np.sqrt(size), (range(len(size)),) * 2)).tocsr() for part, speed in zip(slopes, carried))
+            stiff = stiff + along @ along.T
+        # With this the squares add up to the energy of the false motion that the misses cause.
+        half = torch.linalg.cholesky(torch.from_numpy(stiff.toarray()))
+        half = torch.linalg.solve_triangular(half, torch.eye(len(half), dtype=DTYPE), upper=False)
+        self._half = half * strength / np.sqrt(size.sum())
+        self._rough = self._half.float()
+        shares = table(np.repeat(size[:, None] / 3, 3, axis=1)) if sources else None
+        self._load = None if load is None else load[free]
+        self._link, self._equations = link, len(link)
+        cuts = np.array_split(np.arange(len(size)), len(size) // _PIECE + 1)
+        self.pieces, self.cuts = len(cuts), cuts
+        self._sums = []
+        for cut in cuts:
+            both = [_sparse(part[:, cut]) for part in (*slopes, *([shares] if sources else []))]
+            self._sums.append([
+                [(k, both[axis]) for axis, k in enumerate(row) if k is not None] for row in link
+            ])
+
+    def gather(self, piece, numbers):
+        kinds = numbers.unflatten(0, (-1, len(self.cuts[piece])))
+        out = torch.cat([sum(part[numbers.dtype] @ kinds[k] for k, part in row) for row in self._sums[piece]])
+        if self._load is not None and piece == 0 and numbers.shape[1] == 1:
+            out = out + torch.from_numpy(np.tile(self._load, self._equations)[:, None])
+        return out
+
+    def weigh(self, misses):
+        half = self._half if misses.dtype == DTYPE else self._rough
+        return torch.cat([half @ part for part in misses.chunk(self._equations)])
+
+
+def _sparse(table):
+    """The same table for torch, in both precisions."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # torch calls these tables new
+        exact = torch.sparse_csr_tensor(torch.from_numpy(table.indptr), torch.from_numpy(table.indices),
+                                        torch.from_numpy(table.data), table.shape)
+    return {DTYPE: exact, torch.float32: exact.to(torch.float32)}

@@ -63,9 +63,16 @@ QUALITY = {
 # For the flow, whose equation is not linear.
 FLOW_QUALITY = {
     "fast": Settings(layers=3, neurons=24, points=1200, adam_steps=0, lbfgs_steps=0, newton_steps=60),
-    "normal": Settings(layers=3, neurons=32, points=2500, adam_steps=0, lbfgs_steps=0, newton_steps=150),
-    "high": Settings(layers=4, neurons=36, points=4000, adam_steps=0, lbfgs_steps=0, newton_steps=300),
+    "normal": Settings(layers=3, neurons=32, points=2500, adam_steps=0, lbfgs_steps=0, newton_steps=100),
+    "high": Settings(layers=4, neurons=36, points=4000, adam_steps=0, lbfgs_steps=0, newton_steps=200),
 }
+# For the heat that the flow carries.
+HEAT_QUALITY = {
+    "fast": replace(FLOW_QUALITY["fast"], newton_steps=30),
+    "normal": replace(FLOW_QUALITY["normal"], newton_steps=60),
+    "high": replace(FLOW_QUALITY["high"], newton_steps=120),
+}
+ROUGH = torch.float32  # digits enough for the slopes that guide Newton's steps
 _REFRESH = 5  # after so many of Newton's steps the points are drawn again
 
 
@@ -141,55 +148,53 @@ class Network(torch.nn.Module):
                 firsts = slope * firsts
         return [self._shape(h), *self._shape(firsts), *self._shape(seconds)]
 
-    def with_third_derivatives(self, x, y):
-        """Output and its derivatives by x, y, xx, xy, yy, xxx, xxy, xyy, yyy, for a flat shape."""
+    def with_second_derivatives(self, x, y):
+        """Output and its derivatives by x, y, xx, xy, yy, for a flat shape; a column for each output."""
         h = (2 * torch.stack([x, y], dim=1) - 1) * self.stretch
         firsts = 2 * torch.diag(self.stretch)[:, None, :].expand(2, *h.shape)
-        d = torch.cat([firsts, torch.zeros(7, *h.shape, dtype=DTYPE)])
+        d = torch.cat([firsts, torch.zeros(3, *h.shape, dtype=DTYPE)])
         for number, layer in enumerate(self.layers):
             h, d = layer(h), d @ layer.weight.T
             if number < len(self.layers) - 1:
-                h, slope, bend, third = self.activation(h)
-                d = slope * d + _products(d, bend, third)
+                h, slope, bend, _ = self.activation(h)
+                d = slope * d + _products(d, bend)
         return h, d
 
 
-def _products(d, bend, third):
-    """What the chain rule adds to the derivatives up to the third order."""
-    x, y, xx, xy, yy = d[:5]
-    return torch.stack([
-        0 * x, 0 * x, bend * x * x, bend * x * y, bend * y * y,
-        third * x**3 + 3 * bend * xx * x, third * x * x * y + bend * (xx * y + 2 * xy * x),
-        third * x * y * y + bend * (yy * x + 2 * xy * y), third * y**3 + 3 * bend * yy * y,
-    ])
+def _products(d, bend):
+    """What the chain rule adds to the second derivatives."""
+    x, y = d[0], d[1]
+    none = torch.zeros_like(x)
+    return torch.stack([none, none, bend * x * x, bend * x * y, bend * y * y])
 
 
 class _Separate:
-    """The same network with its own copy of the weights for every point.
+    """The same network with its own copy of the weights for every few places in a row.
 
-    One backward pass then tells for each point apart how its miss depends on the
-    weights: `copies` keeps them, one set for each group of points asked for.
+    One backward pass then tells for each of these groups apart how its miss
+    depends on the weights. `copies` keeps them after the network was asked.
     """
 
-    def __init__(self, network):
-        self._network = network
-        self.copies = []
+    def __init__(self, network, together):
+        self._network, self._together, self.copies = network, together, None
 
-    def with_third_derivatives(self, x, y):
-        network, count = self._network, len(x)
-        copies = [part.detach().expand(count, *part.shape).clone().requires_grad_() for part in network.parameters()]
-        self.copies.append(copies)
-        # Here points come first and derivatives second, as batches of matrices.
-        h = ((2 * torch.stack([x, y], dim=1) - 1) * network.stretch)[:, None, :]
-        d = torch.zeros(count, 9, 2, dtype=DTYPE)
-        d[:, 0, 0], d[:, 1, 1] = 2 * network.stretch
+    def with_second_derivatives(self, x, y):
+        network, together = self._network, self._together
+        count = len(x) // together
+        self.copies = copies = [
+            part.detach().to(ROUGH).expand(count, *part.shape).clone().requires_grad_() for part in network.parameters()
+        ]
+        # Here groups come first and derivatives second, as batches of matrices.
+        h = ((2 * torch.stack([x, y], dim=1) - 1) * network.stretch).to(ROUGH).reshape(count, together, 2)
+        d = torch.zeros(count, 5, together, 2, dtype=ROUGH)
+        d[:, 0, :, 0], d[:, 1, :, 1] = 2 * network.stretch
         for number in range(len(network.layers)):
             weight, bias = copies[2 * number].transpose(1, 2), copies[2 * number + 1]
-            h, d = h @ weight + bias[:, None, :], d @ weight
+            h, d = h @ weight + bias[:, None, :], (d.flatten(1, 2) @ weight).unflatten(1, (5, together))
             if number < len(network.layers) - 1:
-                h, slope, bend, third = network.activation(h)
-                d = slope * d + _products(d.transpose(0, 1), bend[:, 0], third[:, 0]).transpose(0, 1)
-        return h[:, 0], d.transpose(0, 1)
+                h, slope, bend, _ = network.activation(h)
+                d = slope[:, None] * d + _products(d.transpose(0, 1), bend).transpose(0, 1)
+        return h.flatten(0, 1), d.transpose(0, 1).flatten(1, 2)
 
 
 def derivatives(function, first, second):
@@ -238,9 +243,8 @@ def train(make_residual, settings, seed, waviness=(1.0, 1.0), outputs=1, unknown
     of the equation to find along the way; they are in network.unknown, from 0.
     begin(network) may set the first weights in its own way.
 
-    For Newton's steps the residual must have a function rows(network, share): a
-    list of tables with a row for each condition and a column for each point, and
-    share, from 0 to 1, says how much of the hard part of the equation to count.
+    For Newton's steps the residual must be a list of parts, see balance.py; share,
+    from 0 to 1, says how much of the hard part of the equation to count.
     """
     # The user's own torch random state stays untouched.
     with torch.random.fork_rng(devices=[]):
@@ -264,7 +268,7 @@ def train(make_residual, settings, seed, waviness=(1.0, 1.0), outputs=1, unknown
         count()
         for parameter in parameters:
             parameter.grad = None
-        loss = residual(network, stage).square().mean()
+        loss = _total(residual, network) if isinstance(residual, list) else residual(network, stage).square().mean()
         loss.backward()
         return loss
 
@@ -280,31 +284,53 @@ def train(make_residual, settings, seed, waviness=(1.0, 1.0), outputs=1, unknown
     _lbfgs(parameters, lambda: closure(1), settings.lbfgs_steps - early)
     if settings.newton_steps:
         done = settings.adam_steps + settings.lbfgs_steps
-        gentle = settings.newton_steps // 5 if done == 0 else 0
-        _newton(network, lambda turn: make_residual(*sample(settings.points, len(waviness), seed + turn)).rows,
+        gentle = settings.newton_steps // 2 if done == 0 else 0
+        _newton(network, lambda turn: make_residual(*sample(settings.points, len(waviness), seed + turn)),
                 settings.newton_steps, gentle, count)
     return network.requires_grad_(False)
 
 
-def _slopes(network, rows, share):
-    """Misses at all points, and how each of them changes with every weight."""
-    separate = _Separate(network)
-    tables = rows(separate, share)
-    out = []
-    for table, copies in zip(tables, separate.copies):
-        for row in table:
-            slopes = torch.autograd.grad(row.sum(), copies, retain_graph=True, allow_unused=True)
-            out.append(torch.cat([
-                (torch.zeros_like(copy) if slope is None else slope).reshape(len(row), -1)
-                for slope, copy in zip(slopes, copies)
-            ], 1))
-    return torch.cat([table.detach().reshape(-1) for table in tables]), torch.cat(out)
+def _total(parts, network, share=1.0):
+    """The sum of the squares of all misses."""
+    return sum(part.misses(network, share).square().sum() for part in parts)
+
+
+def _size(parts, network, share):
+    with torch.no_grad():
+        return float(_total(parts, network, share))
+
+
+def _slopes(network, parts, share):
+    """The sum of the squares, half its slope along every weight, and the table of Newton's steps.
+
+    How each miss depends on the weights is found with fewer digits, which is twice
+    as fast; the misses themselves are not.
+    """
+    total, push, square = 0.0, 0.0, 0.0
+    for part in parts:
+        with torch.no_grad():
+            misses = part.misses(network, share)
+        slopes = 0.0
+        for piece in range(part.pieces):
+            separate = _Separate(network, part.together)
+            table = part.compute(separate, share, piece)
+            found = []
+            for number, row in enumerate(table):
+                found.append(torch.cat([slope.flatten(1) for slope in torch.autograd.grad(
+                    row.sum(), separate.copies, retain_graph=number < len(table) - 1, materialize_grads=True
+                )], 1))
+            slopes = slopes + part.gather(piece, torch.cat(found))
+        slopes = part.weigh(slopes)
+        total += float(misses @ misses)
+        push = push + (slopes.T @ misses.to(ROUGH)).to(DTYPE)
+        square = square + (slopes.T @ slopes).to(DTYPE)
+    return total, push, square
 
 
 def _newton(network, draw, steps, gentle, count):
     """Levenberg-Marquardt: solve for the weights as if every miss were linear in them.
 
-    draw(turn) gives the rows for a new set of points. During the first `gentle`
+    draw(turn) gives the parts for a new set of points. During the first `gentle`
     steps the hard part of the equation is switched on little by little.
     """
     parameters = list(network.parameters())
@@ -312,15 +338,11 @@ def _newton(network, draw, steps, gentle, count):
     for step in range(steps):
         count()
         if step % _REFRESH == 0:
-            rows = draw(step // _REFRESH)
+            parts = draw(step // _REFRESH)
             share = min(1.0, 0.05 + step / gentle) if gentle else 1.0
-        miss, slopes = _slopes(network, rows, share)
-        loss = float(miss @ miss)
+        loss, push, square = _slopes(network, parts, share)
         if loss < 1e-8 and share == 1:
             break
-        table = slopes.numpy()
-        square = torch.from_numpy(np.dot(table.T, table))
-        push = slopes.T @ miss
         usual = square.diagonal().mean()
         before = torch.nn.utils.parameters_to_vector(parameters).detach().clone()
         for _ in range(10):
@@ -330,10 +352,8 @@ def _newton(network, draw, steps, gentle, count):
             if not trouble:
                 move = torch.cholesky_solve(push[:, None], factor)[:, 0]
                 torch.nn.utils.vector_to_parameters(before - move, parameters)
-                with torch.no_grad():
-                    now = sum(float(part.square().sum()) for part in rows(network, share))
-                if now < loss:
-                    caution = max(caution / 3, 1e-14)
+                if _size(parts, network, share) < loss:
+                    caution = max(caution / 3, 1e-7)
                     break
             caution *= 4
         else:

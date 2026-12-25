@@ -121,6 +121,8 @@ class Geometry:
         self._outline = sorted({place for members in self.groups.values() for place in members})
 
     def _make_mesh(self, inside):
+        # Whether places are inside, by the outline alone, and whether they almost touch it.
+        self.encloses, self.hugs = inside.contains, inside.hugs
         nodes = self.points
         on_outline = np.zeros(len(nodes), bool)
         on_outline[self._outline] = True
@@ -206,6 +208,8 @@ class _Loops:
             x, y = spots[int(np.argmax(count != 2))]
             fail("open_outline", name=name, place=f"x={x:.4g}, y={y:.4g}")
         self._loops = np.array([(spots[i], spots[j]) for i, j in edges])
+        self._middle = self._loops.mean(1)
+        self._half = np.linalg.norm(self._loops[:, 1] - self._loops[:, 0], axis=1) / 2
 
     def contains(self, places):
         """Even-odd rule: a ray from an inside point crosses the outline an odd number of times."""
@@ -217,10 +221,25 @@ class _Loops:
         return (crosses & right).sum(1) % 2 == 1
 
     def clearly_outside(self, places):
-        return ~self.contains(places)
+        """Whether each place is outside, or right on the outline: then its group was forgotten.
+
+        A place that almost touches an edge may be on the wrong side by rounding alone.
+        """
+        start, along = self._loops[:, 0], self._loops[:, 1] - self._loops[:, 0]
+        away = np.empty(len(places))
+        for part in np.array_split(np.arange(len(places)), len(places) // 1000 + 1):
+            to = places[part, None] - start
+            share = np.clip((to * along).sum(2) / (along**2).sum(1), 0, 1)
+            away[part] = (np.linalg.norm(to - share[..., None] * along, axis=2) / (2 * self._half)).min(1, initial=np.inf)
+        return (away < 1e-6) | ~self.contains(places) & (away > 0.1)
 
     def hugs(self, places):
-        return np.zeros(len(places), bool)
+        """Whether a place would push the cells through an edge of the outline."""
+        near = np.zeros(len(places), bool)
+        for part in np.array_split(np.arange(len(places)), len(places) // 1000 + 1):
+            away = np.linalg.norm(places[part, None] - self._middle, axis=2)
+            near[part] = (away < 1.05 * self._half).any(1)
+        return near
 
     def cells(self, nodes, cells, on_outline):
         return self.contains(nodes[cells].mean(1))

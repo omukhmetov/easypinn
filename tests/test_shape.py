@@ -160,3 +160,12 @@ def test_heated_plate_in_millimeters(write):
     problem = PoissonShape(write(rows), source=-4, boundary=dict.fromkeys(["left", "right", "top", "bottom"], "x^2+y^2"))
     result = problem.solve(quality="fast", quiet=True)
     assert result.at(x=100, y=60) == pytest.approx(13600, rel=0.02)
+
+
+def test_points_almost_on_the_outline_are_left_out(write):
+    """Rounded files have points a hair inside or outside the walls: they must not break the shape."""
+    extra = [(0.33, 0.002, ""), (0.61, -0.001, ""), (0.998, 0.43, "")]
+    shape = Geometry(write(filled(SQUARE, 200, (0.05, 0.05, 0.95, 0.95), lambda x, y: True) + extra))
+    assert area(shape) == pytest.approx(1)
+    with pytest.raises(EasyPinnError, match="have no group"):
+        Geometry(write(filled(SQUARE, 200, (0.05, 0.05, 0.95, 0.95), lambda x, y: True) + [(0.5, -0.3, "")]))

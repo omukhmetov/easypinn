@@ -95,6 +95,15 @@ class Placing:
                     chance = np.where(inside, self._share * chance / chance[inside].sum(),
                                       (1 - self._share) * chance / chance[~inside].sum())
         self._nodes, self._cells, self._total = nodes, cells, np.cumsum(chance)
+        self._chance = chance / chance.sum()
+
+    def lean(self, need, share):
+        """Send this share of the points where `need`, a number for each cell, is large.
+
+        Only for layout "auto" without a zone: otherwise the user has decided.
+        """
+        if self.layout == "auto" and self._zone is None and need.sum() > 0:
+            self._total = np.cumsum((1 - share) * self._chance + share * need / need.sum())
 
     def spread(self, *unit):
         """Turn points of the unit square or cube into points of the shape."""

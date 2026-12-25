@@ -314,6 +314,11 @@ class PoissonShape(PointsInside, Problem):
                 self._fixed.setdefault(member, value)
         if not self._fixed:
             fail("only_flux")
+        # Corners to which two groups give different values: the answer has no value there.
+        self._torn = [
+            node for node, value in self._fixed.items()
+            if any(abs(group[node] - value) > 1e-9 * max(abs(value), 1e-300) for group in self._value_groups if node in group)
+        ]
 
         # A face lies in a group when all its corners do.
         faces = shape.faces
@@ -556,6 +561,7 @@ class PoissonShape(PointsInside, Problem):
 
         nodes, cells = self.geometry.nodes, self.geometry.cells
         fixed, fluxes, held = dict(self._fixed), self._fluxes, self._group_faces
+        groups = [dict(group) for group in self._value_groups]
         coarse = None
         fine = mesh.finite_elements(nodes, cells, source, fixed, fluxes, self._reference_drift(nodes))
         limit = 60000 if self.geometry.dimensions == 2 else 150000
@@ -566,11 +572,14 @@ class PoissonShape(PointsInside, Problem):
             nodes, cells, pairs = mesh.refine(nodes, cells)
             numbers = {pair: count + i for i, pair in enumerate(map(tuple, pairs.tolist()))}
             finer = []
-            for faces in held:
+            for group, faces in zip(groups, held):
                 for face in faces.tolist():
                     for k, i in enumerate(face):
                         for j in face[k + 1 :]:
-                            fixed[numbers[min(i, j), max(i, j)]] = (fixed[i] + fixed[j]) / 2
+                            # Where two groups with different values meet, each keeps its own up to the corner.
+                            middle = numbers[min(i, j), max(i, j)]
+                            group[middle] = (group[i] + group[j]) / 2
+                            fixed.setdefault(middle, group[middle])
                 finer.append(mesh.refine_faces(faces, numbers) if len(faces) else faces)
             held = finer
             parts = 2 ** (self.geometry.dimensions - 1)
@@ -578,9 +587,10 @@ class PoissonShape(PointsInside, Problem):
             coarse = fine
             fine = mesh.finite_elements(nodes, cells, source, fixed, fluxes, self._reference_drift(nodes))
         change = fine[: len(coarse)] - coarse
+        change[self._torn] = 0
         spread = np.std(fine) or np.abs(fine).max() or 1.0
         self._reference_doubt = float(np.sqrt(np.mean(change**2)) / spread / 3)
-        used = np.unique(cells)
+        used = np.setdiff1d(np.unique(cells), self._torn)
         self._finest = nodes, cells, fine
         return *nodes[used].T, fine[used]
 

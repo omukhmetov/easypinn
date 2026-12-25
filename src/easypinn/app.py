@@ -20,14 +20,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from .flow import FlowShape, read_flow_conditions
+from .flow import FlowShape, _HeatInFlow, read_flow_conditions
 from .geometry import Geometry
 from .messages import EasyPinnError, fail, set_language, text
 from .placing import Placing
 from .result import COLORS
 from .shape import SENSOR_WEIGHT, Flux, PoissonShape, read_conditions, read_sensors
 from .template import make_channel_template, make_flow_template, make_sensor_template, make_template
-from .training import FLOW_QUALITY, QUALITY, sample, settings_for, watching
+from .training import FLOW_QUALITY, HEAT_QUALITY, QUALITY, sample, settings_for, watching
 
 _LIMIT = 50  # megabytes in one request
 _WHOLE = ("layers", "neurons", "points", "adam_steps", "lbfgs_steps", "newton_steps")
@@ -90,7 +90,7 @@ class _Job:
         if self.state == "done":
             result = self.result
             out |= {"status": result.status, "error": _plain(result.error), "seconds": self.seconds,
-                    "doubt": _plain(self._problem._reference_doubt),
+                    "notes": self._problem._notes(),
                     "errors": {name: _plain(error) for name, error in getattr(result, "errors", {}).items()}}
             if getattr(result, "found", None) is not None:
                 out["found"] = {"name": result.problem.unknown_words(),
@@ -372,10 +372,12 @@ def usual_settings():
     weights = {
         "solid": PoissonShape._extra_settings["outline_weight"],
         "carried": PoissonShape._extra_settings["outline_weight"],
+        "heat": _HeatInFlow._extra_settings["outline_weight"],
         "flow": FlowShape._extra_settings["outline_weight"],
     }
     return {"quality": {name: asdict(settings) for name, settings in QUALITY.items()},
-            "flow_quality": {name: asdict(settings) for name, settings in FLOW_QUALITY.items()}, "outline_weight": weights,
+            "flow_quality": {name: asdict(settings) for name, settings in FLOW_QUALITY.items()}, 
+            "heat_quality": {name: asdict(settings) for name, settings in HEAT_QUALITY.items()}, "outline_weight": weights,
             "sensor_weight": SENSOR_WEIGHT}
 
 
