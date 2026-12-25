@@ -1,57 +1,59 @@
 # easypinn
 
-Расчёт теплопередачи и течений на нейросетях (PINN): на странице без кода или в нескольких строках Python. Знать нейросети не нужно.
+Heat transfer and fluid flow computed with neural networks (PINNs): on a page without code, or in a few lines of Python. You do not need to know anything about neural networks.
 
-## Без кода: страница в браузере
+## Without code: a page in the browser
 
-1. Установите [Python](https://www.python.org/downloads/) 3.10 или новее.
-2. Распакуйте архив и запустите двойным щелчком `start-windows.bat` (Windows) или `start-mac.command` (Mac).
-   В Linux: `python3 start.py`. Первый запуск скачивает нужные библиотеки и занимает несколько минут.
-3. В браузере откроется страница. Выберите задачу, загрузите `points.csv`, задайте условия и свойства, нажмите «Рассчитать».
+1. Install [Python](https://www.python.org/downloads/) 3.10 or newer.
+2. Unpack the archive and double-click `start-windows.bat` (Windows) or `start-mac.command` (Mac).
+   On Linux: `python3 start.py`. The first run downloads the libraries it needs and takes a few minutes.
+3. A page opens in the browser. Choose the task, load `points.csv`, set the conditions and properties, and press "Calculate".
 
-Условия можно выбрать прямо на странице, файл `conditions.csv` необязателен. Кнопка «Открыть готовый пример» заполняет всё сама.
-Слева шаги: задача, форма, условия, свойства. Готовый шаг отмечен галочкой, под названием виден короткий итог.
-Датчики, точки внутри формы и нейросеть можно не трогать. Справа картинка: форма, точки обучения или результат,
-а под результатом шкала ошибки: зелёная до 1%, жёлтая до 5%, дальше красная.
-Всё считается на вашем компьютере, файлы никуда не отправляются.
+You can choose the conditions right on the page, so the file `conditions.csv` is optional. The button "Open a ready example" fills in everything.
+The steps are on the left: task, shape, conditions, properties. A finished step has a check mark and a short summary under its name.
+You can leave the sensors, the points inside the shape and the neural network alone. The picture is on the right: the shape, the training points or the result,
+with an error scale under the result: green up to 1%, yellow up to 5%, then red.
+Everything is computed on your computer, and your files are not sent anywhere.
 
-Все числа на странице в СИ: координаты в метрах, скорость в м/с, температура в °C. Единица стоит рядом с каждым полем,
-на картинках и шкалах. Если форма начерчена в миллиметрах, разделите координаты в файле на 1000.
+All numbers on the page are in SI units: coordinates in meters, speed in m/s, temperature in °C. The unit is shown next to every field,
+on the pictures and on the scales. If your shape is drawn in millimeters, divide the coordinates in the file by 1000.
 
-После расчёта можно менять вид результата, заново считать не нужно: плавная карта, цветные полосы, изолинии с числами,
-стрелки, линии тока, график вдоль линии или стенки. Объёмную форму можно вращать мышью и двигать разрез.
-В разделе «Цвета и шкала» выбираются цвета (есть радуга, как в Ansys), границы шкалы и показ сетки.
+After the calculation you can change how the result is shown without computing it again: a smooth map, colored bands, contour lines with numbers,
+arrows, streamlines, a graph along a line or a wall. A 3D shape can be turned with the mouse, and its cut can be moved.
+Under "Colors and scale" you choose the colors (there is a rainbow, as in Ansys), the limits of the scale, and whether the mesh is shown.
 
-Если библиотека уже установлена, страницу открывает команда `python -m easypinn`.
+If the library is already installed, the command `python -m easypinn` opens the page.
 
-## С кодом
+The page is in English and Russian; the switch is at the top.
 
-| Задача | Класс | Уравнение |
+## With code
+
+| Task | Class | Equation |
 | --- | --- | --- |
-| Нагрев и остывание стержня | `Heat1D` | u_t = diffusivity · u_xx |
-| Установившаяся температура пластины | `Poisson2D` | −conductivity · (u_xx + u_yy) = source |
-| То же на любой форме из CSV, плоской или объёмной | `PoissonShape` | −conductivity · (u_xx + u_yy + u_zz) = source |
-| Течение жидкости и тепло в нём, плоская форма из CSV | `FlowShape` | уравнения Навье–Стокса |
+| Heating and cooling of a rod | `Heat1D` | u_t = diffusivity · u_xx |
+| Steady temperature of a plate | `Poisson2D` | −conductivity · (u_xx + u_yy) = source |
+| The same on any shape from a CSV file, flat or 3D | `PoissonShape` | −conductivity · (u_xx + u_yy + u_zz) = source |
+| Fluid flow and the heat in it, on a flat shape from a CSV file | `FlowShape` | the Navier–Stokes equations |
 
-## Своя форма: два CSV-файла
+## Your own shape: two CSV files
 
-Готовый пример файлов, который можно заменить своими данными:
+A ready example of the files, which you can replace with your own data:
 
 ```python
 from easypinn import PoissonShape, make_template
 
-make_template("block", dimensions=3)   # или dimensions=2 для плоской формы
+make_template("block", dimensions=3)   # or dimensions=2 for a flat shape
 
 problem = PoissonShape("block/points.csv", "block/conditions.csv", source=0, conductivity=50)
-problem.check()                        # показать группы и условия до расчёта
+problem.check()                        # show the groups and conditions before computing
 
 result = problem.solve()
-result.plot()                          # форма снаружи и разрез; разрез можно выбрать: plot(z=0.25)
+result.plot()                          # the shape from outside and a cut; choose the cut with plot(z=0.25)
 result.at(x=1.2, y=0.5, z=0.25)
 result.save_csv("answer.csv")
 ```
 
-**points.csv**, форма. У точек на границе имя группы, у точек внутри группа пустая. Без столбца `z` форма плоская.
+**points.csv** is the shape. Points on the outline have the name of their group; for points inside, the group is empty. Without a column `z` the shape is flat.
 
 ```
 x,y,z,group
@@ -60,7 +62,7 @@ x,y,z,group
 0.31,0.4,0.2,
 ```
 
-**conditions.csv**, одна строка на группу:
+**conditions.csv** has one line for each group:
 
 ```
 group,type,value
@@ -70,82 +72,82 @@ top,flux,500
 bottom,insulated,
 ```
 
-- `temperature`: температура, число или формула с координатами.
-- `flux`: тепло, входящее через поверхность. `insulated`: теплоизоляция.
-- `Geometry("points.csv").save_conditions("conditions.csv")` создаёт пустую таблицу условий для групп вашего файла.
-- Условия можно задать и в коде: `PoissonShape("points.csv", {"hole": 100, "top": Flux(500)})`.
-- Файлы из русского Excel (точка с запятой, десятичная запятая) читаются как есть.
+- `temperature`: the temperature, a number or a formula with coordinates.
+- `flux`: heat that enters through the surface. `insulated`: no heat passes.
+- `Geometry("points.csv").save_conditions("conditions.csv")` makes an empty table of conditions for the groups in your file.
+- You can also give the conditions in code: `PoissonShape("points.csv", {"hole": 100, "top": Flux(500)})`.
+- Files from Excel with semicolons and decimal commas are read as they are.
 
-Чтобы форма определилась верно:
+For the shape to be recognized correctly:
 
-- Соседние точки границы должны быть ближе друг к другу, чем к противоположной стенке. В тонких местах нужно больше точек.
-- Для объёмной формы нужны точки внутри или столбцы `nx, ny, nz` с направлением наружу у точек поверхности.
-- Точку на ребре можно записать дважды, по разу в каждую группу.
-- Кривая поверхность считается гранями между точками, поэтому чем больше точек, тем точнее ответ.
+- Neighboring points of the outline must be closer to each other than to the opposite wall. Thin places need more points.
+- A 3D shape needs points inside, or columns `nx, ny, nz` with the outward direction at the points of the surface.
+- A point on an edge may be written twice, once for each group.
+- A curved surface is treated as flat faces between the points, so more points give a more accurate answer.
 
-## Тепло в потоке
+## Heat in a flow
 
-Если форму заполняет движущаяся жидкость или газ, задайте скорость: по одной формуле или числу на каждую ось.
-Так считают, когда скорость известна заранее. Если нет, её найдёт `FlowShape`, см. ниже.
+If a moving liquid or gas fills the shape, give its velocity: one formula or number for each axis.
+This is for a velocity that is known beforehand. If it is not, `FlowShape` finds it, see below.
 
 ```python
 from easypinn import PoissonShape, make_channel_template
 
-make_channel_template("channel")   # канал с горячими стенками
+make_channel_template("channel")   # a channel with hot walls
 
 problem = PoissonShape("channel/points.csv", "channel/conditions.csv",
                        velocity=("0.015*(1-4*y^2)", 0),
                        density=1000, heat_capacity=1, conductivity=1)
 ```
 
-В `conditions.csv` для входа пишите тип `inlet` и температуру, для выхода `outlet` без значения.
-Уравнение: density · heat_capacity · (скорость · grad u) − conductivity · Δu = source.
+In `conditions.csv` write the type `inlet` and a temperature for the inlet, and `outlet` without a value for the outlet.
+The equation is density · heat_capacity · (velocity · grad u) − conductivity · Δu = source.
 
-## Найти неизвестное по датчикам
+## Finding an unknown number from sensors
 
-Если теплопроводность или поток тепла неизвестны, но есть измеренные температуры, поставьте вместо числа знак `?`:
+If the thermal conductivity or a heat flux is unknown but you have measured temperatures, write `?` in place of the number:
 
 ```python
 from easypinn import PoissonShape, make_sensor_template
 
-make_sensor_template("plate")          # points.csv, conditions.csv и sensors.csv
+make_sensor_template("plate")          # points.csv, conditions.csv and sensors.csv
 
 problem = PoissonShape("plate/points.csv", "plate/conditions.csv",
                        conductivity="?", sensors="plate/sensors.csv")
 result = problem.solve()
-result.found                           # найденное число
-result.margin                          # возможная погрешность из-за разброса датчиков
+result.found                           # the number that was found
+result.margin                          # its possible error because of the scatter of the sensors
 ```
 
-**sensors.csv**: столбцы `x,y,temperature` (и `z` для объёмной формы), одна строка на датчик. Неизвестный поток
-отмечают в `conditions.csv`: `hole,flux,?`. На странице без кода всё так же: знак `?` в поле и кнопка «Загрузить sensors.csv».
+**sensors.csv** has the columns `x,y,temperature` (and `z` for a 3D shape), one line for each sensor. An unknown flux
+is marked in `conditions.csv`: `hole,flux,?`. The page works the same way: write `?` in the field and press "Load sensors.csv".
 
-- Искать можно одно число за раз.
-- Теплопроводность находится, только если известен поток тепла, источник или скорость потока. Когда на границе заданы одни
-  температуры, ответ от неё не зависит, и библиотека об этом скажет.
-- Берите хотя бы 3 датчика, лучше 10. Ставьте их там, где проходит тепло.
-- Найденное число сверяется с обычным методом. В наших проверках ошибка была до 2%, с шумом датчиков 2–3%.
+- Only one number can be found at a time.
+- The conductivity can be found only if a heat flux, a source or the velocity of the flow is known. When the outline has only
+  temperatures, the answer does not depend on the conductivity, and the library says so.
+- Use at least 3 sensors, better 10. Put them where heat passes.
+- The number found is compared with a usual method. In our checks the error was up to 2%, and 2–3% with noisy sensors.
 
-## Само течение и тепло
+## The flow itself, with heat
 
-`FlowShape` находит скорость, давление и, если заданы температуры, температуру жидкости. Пока только на плоских формах.
+`FlowShape` finds the velocity, the pressure and, if temperatures are given, the temperature of the fluid. So far it works only on flat shapes.
 
 ```python
 from easypinn import FlowShape, make_flow_template
 
-make_flow_template("pipe")             # канал, поперёк которого стоит горячая труба
+make_flow_template("pipe")             # a channel with a hot pipe across it
 
 problem = FlowShape("pipe/points.csv", "pipe/conditions.csv",
                     viscosity=0.1, density=1, conductivity=0.1, heat_capacity=1)
-problem.check()                        # группы, условия и число Рейнольдса
+problem.check()                        # groups, conditions and the Reynolds number
 
 result = problem.solve()
-result.plot()                          # скорость и температура; plot(what="pressure") для давления
-result.at(x=2, y=0.5)                  # все величины в точке
+result.plot()                          # speed and temperature; plot(what="pressure") for the pressure
+result.at(x=2, y=0.5)                  # all quantities at one point
 result.save_csv("answer.csv")
 ```
 
-В `conditions.csv` у группы может быть две строки, одна для движения и одна для тепла:
+In `conditions.csv` a group may have two lines, one for the motion and one for the heat:
 
 ```
 group,type,value
@@ -157,71 +159,71 @@ pipe,temperature,80
 outlet,outlet,
 ```
 
-- `speed`: скорость, с которой жидкость втекает через группу. `outlet`: здесь она вытекает.
-- `wall`: неподвижная стенка. Группа без условия движения тоже считается стенкой.
-- `velocity_x`, `velocity_y`: скорость движущейся стенки.
-- Тепло: `temperature`, `flux` или `insulated`. Без этих строк считается только течение.
+- `speed`: how fast the fluid flows in through the group. `outlet`: here it flows out.
+- `wall`: a wall at rest. A group without a condition for the motion is a wall too.
+- `velocity_x`, `velocity_y`: the velocity of a moving wall.
+- Heat: `temperature`, `flux` or `insulated`. Without these lines only the flow is computed.
 
-Все величины берите в одной системе единиц, например в СИ. Температура на течение не влияет:
-всплывание нагретой жидкости не учитывается. Расчёт с теплом на четырёх ядрах идёт около 4 минут, в режиме `fast` около 35 секунд.
+Use one system of units for all quantities, for example SI. The temperature does not affect the flow:
+the rising of heated fluid is not included. With heat, a calculation takes about 4 minutes on four cores, and about 35 seconds in `fast` mode.
 
-## Виды картинок
+## Kinds of pictures
 
-`plot()` у `PoissonShape` и `FlowShape` умеет то же, что страница:
+`plot()` of `PoissonShape` and `FlowShape` can do the same as the page:
 
 ```python
-result.plot(view="bands", what="pressure", colors="turbo", levels=12)   # цветные полосы
-result.plot(view="lines", what="temperature")                           # изолинии с числами
-result.plot(view="streams")                                             # линии тока
-result.plot(view="line", start=(0, 0.5), end=(4, 0.5), what="speed")    # график вдоль линии
-result.plot(view="wall", group="pipe", what="pressure")                 # график вдоль стенки
+result.plot(view="bands", what="pressure", colors="turbo", levels=12)   # colored bands
+result.plot(view="lines", what="temperature")                           # contour lines with numbers
+result.plot(view="streams")                                             # streamlines
+result.plot(view="line", start=(0, 0.5), end=(4, 0.5), what="speed")    # a graph along a line
+result.plot(view="wall", group="pipe", what="pressure")                 # a graph along a wall
 ```
 
-| Параметр | Что это |
+| Parameter | What it is |
 | --- | --- |
 | `view` | `"map"`, `"bands"`, `"lines"`, `"arrows"`, `"streams"`, `"line"`, `"wall"` |
-| `what` | `"temperature"`, `"heat_flux"`; для течения ещё `"speed"`, `"pressure"`, `"velocity_x"`, `"velocity_y"`, `"vorticity"` |
-| `colors`, `levels`, `low`, `high` | цвета (`"viridis"`, `"turbo"`, `"coolwarm"`, `"gray"`), число полос или линий, границы шкалы |
-| `points=True`, `units=True` | показать точки и сетку; подписать единицы СИ |
-| `x`, `y` или `z`; `turn`, `tilt` | место разреза объёмной формы и сторона, с которой на неё смотреть |
+| `what` | `"temperature"`, `"heat_flux"`; for a flow also `"speed"`, `"pressure"`, `"velocity_x"`, `"velocity_y"`, `"vorticity"` |
+| `colors`, `levels`, `low`, `high` | the colors (`"viridis"`, `"turbo"`, `"coolwarm"`, `"gray"`), the number of bands or lines, the limits of the scale |
+| `points=True`, `units=True` | show the points and the mesh; write SI units |
+| `x`, `y` or `z`; `turn`, `tilt` | where a 3D shape is cut, and from which side it is seen |
 
-Стрелки, линии тока и график вдоль стенки есть только для плоских форм. Тепловой поток и завихренность получаются через
-производные ответа и с контрольным расчётом не сверяются, об этом написано на самой картинке.
+Arrows, streamlines and the graph along a wall exist only for flat shapes. The heat flux and the vorticity come from
+derivatives of the answer and are not compared with the reference calculation; the picture itself says so.
 
-## Точки внутри формы
+## Points inside the shape
 
-Нейросеть учится выполнять уравнение в точках обучения. Их число и расстановку можно менять на странице
-(раздел «Точки внутри формы») и в коде. Это не точки из `points.csv`: тот файл задаёт форму и контрольный расчёт.
+The neural network learns to satisfy the equation at the training points. You can change their number and placement on the page
+(section "Points inside the shape") and in code. They are not the points from `points.csv`: that file gives the shape and the reference calculation.
 
 ```python
-problem.show_points(points=3000, layout="walls", near="pipe")        # посмотреть до расчёта
-problem.solve(points=3000, layout="walls", near="pipe")              # гуще у трубы
-problem.solve(zone=((1.2, 2.5), (0.2, 0.8)), zone_share=0.4)         # 40% точек в зоне за трубой
+problem.show_points(points=3000, layout="walls", near="pipe")        # look at them before computing
+problem.solve(points=3000, layout="walls", near="pipe")              # denser near the pipe
+problem.solve(zone=((1.2, 2.5), (0.2, 0.8)), zone_share=0.4)         # 40% of the points in a zone behind the pipe
 ```
 
-| Настройка | Что это |
+| Setting | What it is |
 | --- | --- |
-| `points` | сколько точек |
-| `layout` | `"auto"` как обычно; `"even"` равномерно; `"grid"` ровной сеткой; `"walls"` гуще у стенок |
-| `near` | только для `"walls"`: группа или список групп, у которых гуще |
-| `zone`, `zone_share` | границы зоны по каждой оси и доля точек в ней, обычно 0.3 |
+| `points` | how many points |
+| `layout` | `"auto"` as usual; `"even"` evenly; `"grid"` in a regular grid; `"walls"` denser near walls |
+| `near` | only for `"walls"`: the group, or a list of groups, near which the points are denser |
+| `zone`, `zone_share` | the limits of a zone along each axis and the share of points in it, usually 0.3 |
 
-Во время обучения точки несколько раз меняются на новые, а сетка сдвигается целиком: по одним и тем же точкам сеть
-учится быть правой только в них. Больше точек обычно точнее, но дольше. Своя расстановка не всегда лучше
-обычной, поэтому сравнивайте ошибку в отчёте. Наши проверки, режим `normal`, ошибка скорости / давления:
+During training the points are replaced by new ones several times, and a grid is shifted as a whole: with the same points all the time, the network
+learns to be right only there. More points are usually more accurate but slower. Your own placement is not always better than
+the usual one, so compare the errors in the report. Our checks in `normal` mode, error of velocity / pressure:
 
-| Расстановка | Тонкое крыло, Re 22 | Канал с трубой, Re 210 |
+| Placement | Thin wing, Re 22 | Channel with a pipe, Re 210 |
 | --- | --- | --- |
 | `"auto"` | 0.3% / 4.8% | 0.5% / 1.1% |
 | `"even"` | 0.5% / 6.5% | |
 | `"walls"` | 0.3% / 4.9% | 0.6% / 1.3% |
 | `"grid"` | 0.5% / 6.8% | 0.5% / 1.3% |
-| зона, 30% точек | 0.3% / 4.6% | |
+| zone, 30% of the points | 0.3% / 4.6% | |
 
-Каждый случай посчитан один раз. В `"auto"` у течений часть точек сама собирается там, где скорость меняется
-сильнее всего: у стенок, в узких местах, в струях.
+Each case was computed once. With `"auto"`, some of the points for a flow gather by themselves where the velocity changes
+most: near walls, in narrow places, in jets.
 
-## Стержень и пластина
+## Rod and plate
 
 ```python
 from easypinn import Heat1D, Poisson2D
@@ -230,113 +232,113 @@ Heat1D(length=1, diffusivity=0.4, left=0, right=0, initial="sin(pi*x)", time=0.5
 Poisson2D(width=1, height=1, source=100, edges=20, conductivity=50).solve().plot()
 ```
 
-## Настройки нейросети
+## Settings of the neural network
 
-Без настроек работают готовые значения. Любое можно задать вручную, остальные возьмутся из `quality`:
+Without any settings, ready values are used. You can set any of them by hand; the others are taken from `quality`:
 
 ```python
 problem.solve(layers=4, neurons=50, points=3000, adam_steps=1000, lbfgs_steps=5000, learning_rate=0.005)
 ```
 
-| Настройка | Что это | fast | normal | high |
+| Setting | What it is | fast | normal | high |
 | --- | --- | --- | --- | --- |
-| `layers` | скрытых слоёв | 3 | 3 | 4 |
-| `neurons` | нейронов в каждом слое | 24 | 32 | 40 |
-| `points` | точек, где проверяется уравнение | 700 | 1200 | 2500 |
-| `adam_steps` | шагов оптимизатора Adam, 0 отключает его | 300 | 500 | 1000 |
-| `lbfgs_steps` | шагов оптимизатора L-BFGS, 0 отключает его | 700 | 1800 | 6000 |
-| `learning_rate` | скорость обучения Adam | 0.005 | 0.005 | 0.005 |
-| `activation` | функция активации: `"tanh"`, `"sin"`, `"swish"` | tanh | tanh | tanh |
-| `sensor_weight` | во сколько раз датчики важнее уравнения, только если есть `sensors` | 30 | 30 | 30 |
-| `outline_weight` | во сколько раз условия на границе важнее уравнения, только для формы из CSV | 30 | 30 | 30 |
+| `layers` | hidden layers | 3 | 3 | 4 |
+| `neurons` | neurons in each layer | 24 | 32 | 40 |
+| `points` | points where the equation is checked | 700 | 1200 | 2500 |
+| `adam_steps` | steps of the Adam optimizer, 0 turns it off | 300 | 500 | 1000 |
+| `lbfgs_steps` | steps of the L-BFGS optimizer, 0 turns it off | 700 | 1800 | 6000 |
+| `learning_rate` | learning rate of Adam | 0.005 | 0.005 | 0.005 |
+| `activation` | activation function: `"tanh"`, `"sin"`, `"swish"` | tanh | tanh | tanh |
+| `sensor_weight` | how many times more the sensors count than the equation, only with `sensors` | 30 | 30 | 30 |
+| `outline_weight` | how many times more the conditions on the outline count than the equation, only for a shape from a CSV file | 30 | 30 | 30 |
 
-У `FlowShape` две сети, для течения и для температуры. Настройки действуют на обе, а `heat={...}` меняет только вторую:
-`problem.solve(neurons=40, heat={"newton_steps": 100})`. Обе сети обучаются методом Ньютона (Левенберга–Марквардта),
-и обычные числа у них другие:
+`FlowShape` has two networks, one for the flow and one for the temperature. The settings apply to both, and `heat={...}` changes only the second:
+`problem.solve(neurons=40, heat={"newton_steps": 100})`. Both networks are trained with Newton's method (Levenberg–Marquardt),
+and their usual numbers are different:
 
-| Настройка у `FlowShape` | fast | normal | high |
+| Setting of `FlowShape` | fast | normal | high |
 | --- | --- | --- | --- |
-| `layers`, `neurons` | 3 по 24 | 3 по 32 | 4 по 36 |
+| `layers`, `neurons` | 3 of 24 | 3 of 32 | 4 of 36 |
 | `points` | 1200 | 2500 | 4000 |
-| `newton_steps`: шагов Ньютона для течения | 60 | 100 | 200 |
-| `newton_steps` в `heat={...}`: для температуры | 30 | 60 | 120 |
+| `newton_steps`: Newton steps for the flow | 60 | 100 | 200 |
+| `newton_steps` in `heat={...}`: for the temperature | 30 | 60 | 120 |
 | `adam_steps`, `lbfgs_steps` | 0 | 0 | 0 |
 | `outline_weight` | 3 | 3 | 3 |
 
-Adam и L-BFGS можно включить и здесь, тогда они пойдут перед шагами Ньютона. `newton_steps` и `outline_weight`,
-заданные прямо в `solve()`, действуют только на сеть течения. Шаг Ньютона дорожает быстро: при вдвое большем числе
-нейронов он дольше раз в десять.
+Adam and L-BFGS can be turned on here too; then they run before the Newton steps. `newton_steps` and `outline_weight`
+given directly in `solve()` apply only to the network for the flow. A Newton step quickly becomes expensive: with twice as many
+neurons it takes about ten times longer.
 
-Если ответ неточный, сначала увеличьте `lbfgs_steps`, а для течения `newton_steps` и `points`.
+If the answer is not accurate, first raise `lbfgs_steps`, or `newton_steps` and `points` for a flow.
 
-`seed=1` обучает заново с другого старта. `easypinn.set_language("ru")` включает русские сообщения.
+`seed=1` trains again from a different start. `easypinn.set_language("ru")` turns on messages in Russian.
 
-## Можно ли верить ответу
+## Can the answer be trusted
 
-После `solve()` ответ сверяется с обычным численным решением (в форме из CSV это метод конечных элементов):
-до 1% результат хороший, от 1 до 5% приблизительный, выше 5% неточный, и библиотека об этом предупреждает.
+After `solve()` the answer is compared with a usual numerical solution (for a shape from a CSV file, the finite element method):
+up to 1% the result is good, from 1 to 5% approximate, above 5% not accurate, and the library warns about it.
 
-Что пока не получается:
+What does not work well yet:
 
-- Формы с острым внутренним углом (буква «Г»): ошибка от 1,5% на плоской форме, около 5% на объёмной.
-- Начальная температура стержня с изломом, например `"1-abs(2*x-1)"`.
-- Быстрые потоки с холодным входом и горячими стенками. Чем быстрее поток, тем больше ошибка: см. предупреждение после расчёта.
-- Быстрые течения: чем больше число Рейнольдса, тем больше ошибка. Измеренные ошибки есть в таблице ниже.
-  Число Рейнольдса показывает `check()`; оно посчитано по средней ширине формы.
-- Давление на самой острой кромке. Точное значение там ничем не ограничено, поэтому библиотека пишет, около какой точки
-  и в скольких местах давление не сравнивалось.
-- Установившееся решение быстрого потока может не встречаться в жизни. Библиотека проверяет, что станет с малым толчком, и
-  предупреждает, если поток начнёт раскачиваться (и как часто) или прижмётся к одной из стенок. Самих колебаний и
-  турбулентности здесь нет.
-- Если установившегося течения не находит и контрольный расчёт, библиотека считать не станет и подскажет, до какой скорости
-  или вязкости оно находится.
-- Объёмные течения, течения, которые меняются со временем, и нагрев со временем на форме из CSV.
+- Shapes with a sharp inner corner (like the letter L): an error from 1.5% on a flat shape, about 5% on a 3D one.
+- An initial temperature of the rod with a kink, for example `"1-abs(2*x-1)"`.
+- Fast flows with a cold inlet and hot walls. The faster the flow, the larger the error: see the warning after the calculation.
+- Fast flows in general: the higher the Reynolds number, the larger the error. The table below has measured errors.
+  `check()` shows the Reynolds number; it is based on the mean width of the shape.
+- The pressure right at a sharp edge. The exact value there has no limit, so the library says near which point
+  and in how many places the pressure was not compared.
+- The steady solution of a fast flow may not occur in reality. The library checks what happens to a small push and
+  warns if the flow will start to swing (and how often) or lean to one of the walls. The swinging itself and
+  turbulence are not computed.
+- If the reference calculation does not find a steady flow either, the library does not start and tells you up to which speed
+  or viscosity one can be found.
+- 3D flows, flows that change with time, and heating over time on a shape from a CSV file.
 
-### Что проверено у течений
+### What was checked for flows
 
-Режим `normal`, вязкость и скорость разные, ошибка скорости / давления / температуры в процентах. Версия 0.9.0 посчитана
-на тех же местах тех же форм; прочерк значит, что для сравнения её не запускали или что температуры в примере не было.
+`normal` mode, different viscosities and speeds, error of velocity / pressure / temperature in percent. Version 0.9.0 was computed
+at the same places of the same shapes; a dash means that it was not run for comparison or that the example had no temperature.
 
-| Случай | Re | 0.10.0 | 0.9.0 |
+| Case | Re | 0.10.0 | 0.9.0 |
 | --- | --- | --- | --- |
-| Тонкое крыло | 22 | 0.3 / 4.8 / – | 1.1 / 5.3 / – |
-| Тонкое крыло, вязкость в 5 раз меньше | 112 | 0.5 / 4.0 / – | – |
-| Наклонная тонкая пластина | 55 | 0.8 / 2.7 / 1.6 | 3.7 / 4.4 / 167 |
-| Квадратный стержень | 54 | 1.2 / 2.2 / 1.9 | 6.0 / 8.5 / 20 |
-| Два цилиндра друг за другом | 51 | 0.3 / 0.6 / 0.6 | 0.3 / 0.5 / 3.2 |
-| Пучок из нескольких труб | 45 | 1.3 / 1.3 / 1.8 | 8.4 / 15 / 152 |
-| Узкая щель в перегородке | 20 | 2.2 / 1.8 / 1.9 | – |
-| Поворот канала | 76 | 0.8 / 1.7 / 1.8 | 0.6 / 2.0 / 8.8 |
-| Уступ | 112 | 0.3 / 1.2 / 2.4 | 1.0 / 4.7 / 12 |
-| Тройник, два выхода | 40 | 0.4 / 1.5 / 1.4 | 2.4 / 3.7 / 14 |
-| Смешение двух потоков, два входа | 39 | 0.5 / 0.6 / 0.3 | файл не читался |
-| Сужение (сопло) | 39 | 0.2 / 0.2 / 0.6 | 0.1 / 0.1 / 6.3 |
-| Движущаяся стенка | 40 | 0.0 / 0.1 / 0.0 | – |
-| Ящик с движущейся крышкой | 50 | 1.5 / 1.0 / 1.2 | – |
-| Вода, канал 10 мм с горячей трубой | 105 | 0.3 / 0.6 / 4.5 | 0.4 / 0.7 / 24 |
-| Воздух, канал 10 см со стержнем | 249 | 0.8 / 2.3 / 1.9 | 1.4 / 3.7 / 24 |
-| В файле только контур, без точек внутри | 53 | 0.6 / 1.4 / 1.7 | – |
+| Thin wing | 22 | 0.3 / 4.8 / – | 1.1 / 5.3 / – |
+| Thin wing, viscosity 5 times lower | 112 | 0.5 / 4.0 / – | – |
+| Tilted thin plate | 55 | 0.8 / 2.7 / 1.6 | 3.7 / 4.4 / 167 |
+| Square bar | 54 | 1.2 / 2.2 / 1.9 | 6.0 / 8.5 / 20 |
+| Two cylinders one behind the other | 51 | 0.3 / 0.6 / 0.6 | 0.3 / 0.5 / 3.2 |
+| Bank of several tubes | 45 | 1.3 / 1.3 / 1.8 | 8.4 / 15 / 152 |
+| Narrow gap in a partition | 20 | 2.2 / 1.8 / 1.9 | – |
+| Bend of a channel | 76 | 0.8 / 1.7 / 1.8 | 0.6 / 2.0 / 8.8 |
+| Step | 112 | 0.3 / 1.2 / 2.4 | 1.0 / 4.7 / 12 |
+| Tee, two outlets | 40 | 0.4 / 1.5 / 1.4 | 2.4 / 3.7 / 14 |
+| Mixing of two streams, two inlets | 39 | 0.5 / 0.6 / 0.3 | the file could not be read |
+| Contraction (nozzle) | 39 | 0.2 / 0.2 / 0.6 | 0.1 / 0.1 / 6.3 |
+| Moving wall | 40 | 0.0 / 0.1 / 0.0 | – |
+| Box with a moving lid | 50 | 1.5 / 1.0 / 1.2 | – |
+| Water, 10 mm channel with a hot pipe | 105 | 0.3 / 0.6 / 4.5 | 0.4 / 0.7 / 24 |
+| Air, 10 cm channel with a bar | 249 | 0.8 / 2.3 / 1.9 | 1.4 / 3.7 / 24 |
+| Only the outline in the file, no points inside | 53 | 0.6 / 1.4 / 1.7 | – |
 
-Быстрее, только течение: уступ при Re 450 0.3 / 2.0; поворот при Re 306 1.2 / 3.0; крыло при Re 337 1.1 / 5.3; ящик с крышкой
-при Re 400 1.8 / 1.5, при Re 600 2.1 / 1.4, при Re 1000 3.9 / 5.3 (там и сам контрольный расчёт уже грубый).
-Каждый случай посчитан один раз. В режиме `fast` ошибки в несколько раз больше: для пробы он годится, для выводов нет.
+Faster, flow only: the step at Re 450 0.3 / 2.0; the bend at Re 306 1.2 / 3.0; the wing at Re 337 1.1 / 5.3; the box with a lid
+at Re 400 1.8 / 1.5, at Re 600 2.1 / 1.4, at Re 1000 3.9 / 5.3 (where the reference calculation itself is already rough).
+Each case was computed once. In `fast` mode the errors are several times larger: it is fine for a trial, not for conclusions.
 
-## Установка из папки
+## Installing from the folder
 
 ```
 pip install .
 python examples/shape_from_csv.py
 ```
 
-Нужен Python 3.10 или новее. Тесты: `pip install -e ".[dev]"`, затем `pytest`.
+Python 3.10 or newer is needed. Tests: `pip install -e ".[dev]"`, then `pytest`.
 
-## Как это устроено
+## How it works
 
-Классический PINN: многослойная сеть, все веса которой обучаются
-(сначала Adam, затем L-BFGS, а для течения шаги Ньютона) так, чтобы уравнение выполнялось в случайных точках области.
-Для течения случайные точки соединяются в мелкие ячейки, и сеть учится сводить в них баланс сил и тепла: что вошло в ячейку,
-то должно и выйти. У острых кромок это надёжнее, чем смотреть на уравнение в отдельных точках, где оно неограниченно растёт.
+A classic PINN: a multilayer network whose weights are all trained
+(first with Adam, then L-BFGS, and with Newton steps for a flow) so that the equation holds at random points of the domain.
+For a flow the random points are joined into small cells, and the network learns to balance the forces and the heat in them: what enters a cell
+must also leave it. At sharp edges this is more reliable than looking at the equation in single points, where its terms grow without limit.
 
-## Лицензия
+## License
 
-[MIT](LICENSE): код можно свободно использовать, менять и распространять, сохранив имя автора и текст лицензии.
+[MIT](LICENSE): you may freely use, change and share the code if you keep the author's name and the text of the license.
