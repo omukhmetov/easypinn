@@ -30,6 +30,7 @@ class Problem:
     _more_settings = ()  # names of settings that a subclass reads itself
     _reference_doubt = 0.0  # how inexact the classical solver itself may be
     _quantity = "temperature"
+    _name = None  # how to call it in messages, if not by its type
     _quality = None  # usual settings, if not the common ones
     _unknowns = 0  # numbers to find from measurements
     _begin = None  # sets the first weights of the network in a special way
@@ -78,7 +79,7 @@ class Problem:
         given = asdict(settings)
         steps = [(name, given[f"{name}_steps"]) for name in ("adam", "lbfgs", "newton")]
         steps = ", ".join(text(f"steps_{name}", count=count) for name, count in steps if count)
-        return text("solving", name=type(self).__name__, steps=steps, **given)
+        return text("solving", name=self._name or type(self).__name__, steps=steps, **given)
 
     def _settle(self, network):
         """The problem with the numbers that training has found put in."""

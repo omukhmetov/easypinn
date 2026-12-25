@@ -24,12 +24,13 @@ _TYPES = {
     "speed": "speed", "скорость": "speed",
     "velocity_x": "velocity_x", "скорость_x": "velocity_x",
     "velocity_y": "velocity_y", "скорость_y": "velocity_y",
+    "velocity_z": "velocity_z", "скорость_z": "velocity_z",
     "wall": "wall", "стенка": "wall", "outlet": "outlet", "выход": "outlet",
     "temperature": "temperature", "температура": "temperature",
     "flux": "flux", "поток": "flux", "insulated": "insulated", "изоляция": "insulated",
 }
 _NO_VALUE = ("wall", "outlet", "insulated")
-_MOTION, _HEAT = ("speed", "velocity_x", "velocity_y", "wall", "outlet"), ("temperature", "flux", "insulated")
+_MOTION, _HEAT = ("speed", "velocity_x", "velocity_y", "velocity_z", "wall", "outlet"), ("temperature", "flux", "insulated")
 # Places on an edge where the conditions are asked for, from 0 to 1, and the
 # shares of its start, middle and end in a parabola through the three.
 _ON_EDGE = np.array([0.1127, 0.5, 0.8873])
@@ -107,25 +108,27 @@ class _HeatInFlow(PoissonShape):
 
     def _make_residual(self, *unit, outline_weight, placing):
         shape = self.geometry
-        width = 2 * mesh.measures(shape.nodes, shape.cells).sum() / mesh.face_sizes(shape.nodes, shape.faces).sum()
-        cells = Cells(shape, placing.spread(*unit))
+        axes = shape.dimensions
+        width = axes * mesh.measures(shape.nodes, shape.cells).sum() / mesh.face_sizes(shape.nodes, shape.faces).sum()
+        cells = Cells(shape, placing.spread(*unit[:axes]))
         places = _tensor(cells.places.T)
         spots = torch.stack(self._to_unit(*places))
+        at_once = cells.at_once
         drift = [part * width for part in self._drift(*places)]
         appears = self._source(*places) * width**2 / (self.conductivity * self._scale)
-        known = torch.zeros(2, len(spots[0]), dtype=DTYPE)
+        known = torch.zeros(axes, len(spots[0]), dtype=DTYPE)
         if self._jumps:
             known = torch.stack(self._sharp(*places)[1]) * width / self._scale
         ratio = (width / self._extent).tolist()
 
         def heat(network, share, piece):
-            """What flows through each cell along x and along y, and what is lost there."""
+            """What flows through each cell along each axis, and what is lost there."""
             cut = balance.cuts[piece]
-            at = slice(AT_ONCE * cut[0], AT_ONCE * (cut[-1] + 1))
-            slopes = network.with_second_derivatives(*spots[:, at])[1][:2, :, 0]
-            x, y = (slopes[k] * ratio[k] + known[k, at] for k in range(2))
-            lost = share * (drift[0][at] * x + drift[1][at] * y) - appears[at]
-            return torch.stack([x, y, lost]).unflatten(1, (-1, AT_ONCE)).mean(2)
+            at = slice(at_once * cut[0], at_once * (cut[-1] + 1))
+            slopes = network.with_second_derivatives(*spots[:, at])[1][:axes, :, 0]
+            slopes = [slopes[k] * ratio[k] + known[k, at] for k in range(axes)]
+            lost = share * sum(speed[at] * slope for speed, slope in zip(drift, slopes)) - appears[at]
+            return torch.stack([*slopes, lost]).unflatten(1, (-1, at_once)).mean(2)
 
         there, wanted = self._held_places()
         fixed = self._to_unit(*_tensor(there.T))
@@ -139,11 +142,11 @@ class _HeatInFlow(PoissonShape):
 
         load = np.zeros(len(cells.nodes))
         for faces, flux in self._fluxes:
-            enters = flux * width**2 / self._scale * mesh.face_sizes(shape.nodes, faces) / 2
+            enters = flux * width**2 / self._scale * mesh.face_sizes(shape.nodes, faces) / axes
             np.add.at(load, cells.numbers[faces], -enters[:, None])
         held = cells.numbers[np.fromiter(self._fixed, int)]
-        balance = Balance(heat, cells, held[held >= 0], width, _HEAT_BALANCE, ((0, 1, 2),), True, load,
-                          torch.stack(drift).unflatten(1, (-1, AT_ONCE)).mean(2).numpy())
+        balance = Balance(heat, cells, held[held >= 0], width, _HEAT_BALANCE, (tuple(range(axes + 1)),), True, load,
+                          torch.stack(drift).unflatten(1, (-1, at_once)).mean(2).numpy())
         return [balance, Part(given)]
 
     def _reference_drift(self, nodes):
@@ -153,12 +156,12 @@ class _HeatInFlow(PoissonShape):
 class FlowShape(PointsInside, Problem):
     """Steady flow of an incompressible fluid (Navier-Stokes) and the heat it carries.
 
-    geometry: name of the file with points, or a Geometry. Flat shapes only.
+    geometry: name of the file with points, or a Geometry. Flat or solid.
     boundary: name of the file with conditions, or a dictionary such as
         {"inlet": {"speed": 0.01, "temperature": 20}, "walls": {"temperature": 80},
          "outlet": {"outlet": True}}.
-        speed is how fast the fluid enters through the group; velocity_x and
-        velocity_y set the motion of a sliding wall. A group with none of these is
+        speed is how fast the fluid enters through the group; velocity_x,
+        velocity_y (and velocity_z) set the motion of a sliding wall. A group with none of these is
         a wall at rest. Without temperatures only the flow is computed.
     viscosity: dynamic viscosity of the fluid (water: 0.001 Pa*s). density: its density.
     conductivity, heat_capacity: of the fluid, needed for the temperature.
@@ -175,11 +178,19 @@ class FlowShape(PointsInside, Problem):
     # Unlike in PoissonShape it is the same all the time: a weak start lets the
     # fluid leak through obstacles, and training never recovers from that.
     _extra_settings = {"outline_weight": 3.0}
+    _heat_type = _HeatInFlow
+    _name = "FlowShape"  # for a solid shape too
+    _rise = 0.5  # the part of the training during which inertia is switched on
+    _outputs = 2  # of the network: stream function and pressure
+    _face_shares = np.array([1, 4, 1]) / 6  # of start, middle and end in the mean over an edge
 
     def __init__(self, geometry, boundary=None, viscosity=None, density=1, conductivity=None, heat_capacity=1):
-        self.geometry = shape = geometry if isinstance(geometry, Geometry) else Geometry(geometry)
-        if shape.dimensions != 2:
-            fail("flat_flow_only")
+        self.geometry = self._shape = shape = geometry if isinstance(geometry, Geometry) else Geometry(geometry)
+        if shape.dimensions == 3:
+            from .solid_flow import SolidFlow
+
+            self.__class__ = SolidFlow
+            self._shape = shape = shape.without_slits()
         if viscosity is None:
             fail("no_viscosity")
         self.viscosity = number("viscosity", viscosity, positive=True)
@@ -197,16 +208,17 @@ class FlowShape(PointsInside, Problem):
             fail("nothing_moves")
         through = np.einsum("kei,ei->ke", self._edge_values, shape.normals[self._held])
         lengths = mesh.face_sizes(shape.nodes, shape.faces[self._held])
-        through = (np.array([1, 4, 1]) / 6 @ through) * lengths
+        through = (self._face_shares @ through) * lengths
         self._closed = not len(self._open)
         if self._closed and abs(through.sum()) > 0.01 * max(np.abs(through).sum(), 0.01 * self._speed * shape.size):
             fail("no_outlet")
         area = mesh.measures(shape.nodes, shape.cells).sum()
-        self._width = 2 * area / mesh.face_sizes(shape.nodes, shape.faces).sum()
+        self._width = shape.dimensions * area / mesh.face_sizes(shape.nodes, shape.faces).sum()
         self.reynolds = self.density * self._speed * self._width / self.viscosity
         # Usual size of the forces per area, and of the pressure along the shape.
         self._force = self.density * self._speed**2 + 5 * self.viscosity * self._speed / self._width
         self._pressure = self._force * max(self.geometry.size / self._width / 2, 1.0)
+        self._prepare()
 
         self.conductivity = None
         self._heat = None
@@ -215,7 +227,7 @@ class FlowShape(PointsInside, Problem):
                 fail("no_conductivity")
             self.conductivity = number("conductivity", conductivity, positive=True)
             self._heat = heat
-            self._heat_problem((0, 0))  # finds mistakes in the conditions before training
+            self._heat_problem((0,) * shape.dimensions)  # finds mistakes in the conditions before training
 
     def check(self, save=None):
         """Print each group with its conditions and draw the points, before any training."""
@@ -242,37 +254,38 @@ class FlowShape(PointsInside, Problem):
             fail("heat_settings")
         if self._heat:
             # Look for mistakes now, not after the first network is trained.
-            self._heat_problem((0, 0))._read_settings(quality, shared | (heat or {}))
+            self._heat_problem((0,) * self.geometry.dimensions)._read_settings(quality, shared | (heat or {}))
         if not quiet:
             print(self._announce(settings), flush=True)
         reference = self._reference()
-        network = train(partial(self._make_residual, **extra), settings, seed, self._waviness, outputs=2,
-                        begin=self._begin)
+        network = train(partial(self._make_residual, **extra), settings, seed, self._waviness, outputs=self._outputs,
+                        begin=self._begin, rise=self._rise)
         velocity, pressure, nodes, corners, used = reference
         shift = 0.0
         if self._closed:  # only differences of pressure mean anything here
-            shift = float(self._answer(network, *_tensor(nodes[self._pressure_places].T))[2].mean())
+            shift = float(self._answer(network, *_tensor(nodes[self._pressure_places].T))[-1].mean())
             pressure = pressure - pressure[self._pressure_places].mean()
 
         def flow(*place):
-            u, v, p = self._answer(network, *place)
-            return u, v, p - shift
+            *velocity, pressure = self._answer(network, *place)
+            return *velocity, pressure - shift
 
-        found = torch.stack(flow(*_tensor(nodes.T))).numpy()
+        with torch.no_grad():
+            found = torch.stack(flow(*_tensor(nodes.T))).numpy()
         # A point too close to the outline belongs to no cell: nothing is known there.
         real = np.concatenate([used, np.arange(corners, len(nodes))])
-        miss = ((found[:2].T - velocity)[real] ** 2).sum(1).mean()
+        miss = ((found[:-1].T - velocity)[real] ** 2).sum(1).mean()
         errors = {
             "velocity": float(np.sqrt(miss / (velocity[real] ** 2).sum(1).mean())),
-            "pressure": self._pressure_error(found[2], pressure),
+            "pressure": self._pressure_error(found[-1], pressure),
         }
         warm = None
         if self._heat:
             if not quiet:
                 print(text("now_heat"), flush=True)
-            problem = self._heat_problem((lambda x, y: flow(x, y)[0], lambda x, y: flow(x, y)[1]))
+            problem = self._heat_problem(tuple(partial(_part_of, flow, axis) for axis in range(self.geometry.dimensions)))
             problem._reference_velocity = velocity
-            problem._refinements = 2 if corners > len(self.geometry.nodes) else 1
+            problem._refinements = 2 if corners > len(self._shape.nodes) else 1
             warm = problem.solve(quality, seed, quiet=True, **(shared | (heat or {})))
             errors["temperature"] = warm.error
             self._reference_doubt = max(self._reference_doubt, problem._reference_doubt)
@@ -335,17 +348,21 @@ class FlowShape(PointsInside, Problem):
         return float(np.sqrt(np.mean((found - exact) ** 2)) / spread)
 
     def _heat_problem(self, velocity):
-        return _HeatInFlow(self.geometry, self._heat, conductivity=self.conductivity, velocity=velocity,
-                           density=self.density, heat_capacity=self.heat_capacity)
+        return self._heat_type(self._shape, self._heat, conductivity=self.conductivity, velocity=velocity,
+                               density=self.density, heat_capacity=self.heat_capacity)
+
+    def _prepare(self):
+        """What a solid shape needs besides."""
 
     def _sort_conditions(self, boundary):
         """Split the conditions of each group into those for motion and those for heat."""
-        shape = self.geometry
+        shape = self._shape
+        possible = [key for key in _MOTION + _HEAT if key != "velocity_z" or shape.dimensions == 3]
         for name, given in boundary.items():
             if name not in shape.groups:
                 fail("unknown_group", group=name, groups=", ".join(shape.groups))
-            if not isinstance(given, dict) or not set(given) <= set(_MOTION + _HEAT):
-                fail("flow_condition", group=name, known=", ".join(_MOTION + _HEAT))
+            if not isinstance(given, dict) or not set(given) <= set(possible):
+                fail("flow_condition", group=name, known=", ".join(possible))
         warm = any(set(given) & set(_HEAT) for given in boundary.values())
         motion, heat, self._words = {}, {}, {}
         for name in shape.groups:
@@ -617,6 +634,10 @@ class FlowShape(PointsInside, Problem):
         if len(sharp):
             self._sharpest = sharpest
         return velocity, pressure, every, count, used
+
+
+def _part_of(flow, axis, *place):
+    return flow(*place)[axis]
 
 
 def _values(name, function, places):

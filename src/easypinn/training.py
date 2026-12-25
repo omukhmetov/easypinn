@@ -66,11 +66,22 @@ FLOW_QUALITY = {
     "normal": Settings(layers=3, neurons=32, points=2500, adam_steps=0, lbfgs_steps=0, newton_steps=100),
     "high": Settings(layers=4, neurons=36, points=4000, adam_steps=0, lbfgs_steps=0, newton_steps=200),
 }
+# In a solid shape each point costs more and there are more unknowns.
+SOLID_FLOW_QUALITY = {
+    "fast": Settings(layers=3, neurons=24, points=1200, adam_steps=0, lbfgs_steps=0, newton_steps=25),
+    "normal": Settings(layers=3, neurons=26, points=1500, adam_steps=0, lbfgs_steps=0, newton_steps=60),
+    "high": Settings(layers=3, neurons=34, points=2800, adam_steps=0, lbfgs_steps=0, newton_steps=100),
+}
 # For the heat that the flow carries.
 HEAT_QUALITY = {
     "fast": replace(FLOW_QUALITY["fast"], newton_steps=30),
     "normal": replace(FLOW_QUALITY["normal"], newton_steps=60),
     "high": replace(FLOW_QUALITY["high"], newton_steps=120),
+}
+SOLID_HEAT_QUALITY = {
+    "fast": replace(SOLID_FLOW_QUALITY["fast"], newton_steps=20),
+    "normal": replace(SOLID_FLOW_QUALITY["normal"], newton_steps=35),
+    "high": replace(SOLID_FLOW_QUALITY["high"], newton_steps=60),
 }
 ROUGH = torch.float32  # digits enough for the slopes that guide Newton's steps
 _REFRESH = 5  # after so many of Newton's steps the points are drawn again
@@ -107,6 +118,8 @@ class Network(torch.nn.Module):
 
     def __init__(self, settings, waviness=(1.0, 1.0), outputs=1):
         super().__init__()
+        # Further inputs that follow from the place: more(places) gives them and their derivatives.
+        self.more = None
         self.activation = ACTIVATIONS[settings.activation]
         # Stretching a wavy input makes fast oscillations as easy as slow ones.
         self.register_buffer("stretch", torch.tensor(waviness, dtype=DTYPE))
@@ -121,7 +134,9 @@ class Network(torch.nn.Module):
         torch.nn.init.zeros_(self.layers[-1].weight)
 
     def forward(self, *inputs):
-        h = (2 * torch.stack(inputs, dim=1) - 1) * self.stretch
+        h = (2 * torch.stack(inputs, dim=1) - 1) * self.stretch[: len(inputs)]
+        if self.more is not None:
+            h = torch.cat([h, self.more.value(torch.stack(inputs, dim=1))], 1)
         for layer in self.layers[:-1]:
             h = self.activation(layer(h))[0]
         return self._shape(self.layers[-1](h))
@@ -148,24 +163,37 @@ class Network(torch.nn.Module):
                 firsts = slope * firsts
         return [self._shape(h), *self._shape(firsts), *self._shape(seconds)]
 
-    def with_second_derivatives(self, x, y):
-        """Output and its derivatives by x, y, xx, xy, yy, for a flat shape; a column for each output."""
-        h = (2 * torch.stack([x, y], dim=1) - 1) * self.stretch
-        firsts = 2 * torch.diag(self.stretch)[:, None, :].expand(2, *h.shape)
-        d = torch.cat([firsts, torch.zeros(3, *h.shape, dtype=DTYPE)])
+    def _entry(self, inputs):
+        """What the first layer sees, and its derivatives by each input and each pair of them."""
+        count = len(inputs)
+        plain = (2 * torch.stack(inputs, dim=1) - 1) * self.stretch[:count]
+        d = torch.zeros(count + count * (count + 1) // 2, *plain.shape, dtype=DTYPE)
+        d[range(count), :, range(count)] = 2 * self.stretch[:count, None]
+        if self.more is None:
+            return plain, d
+        value, slopes = self.more(torch.stack(inputs, dim=1))
+        return torch.cat([plain, value], 1), torch.cat([d, slopes], 2)
+
+    def with_second_derivatives(self, *inputs):
+        """Output and its derivatives, a column for each output.
+
+        In order: by each input, then the second ones by each pair, such as x, y, xx, xy, yy.
+        """
+        count = len(inputs)
+        h, d = self._entry(inputs)
         for number, layer in enumerate(self.layers):
             h, d = layer(h), d @ layer.weight.T
             if number < len(self.layers) - 1:
                 h, slope, bend, _ = self.activation(h)
-                d = slope * d + _products(d, bend)
+                d = slope * d + _products(d, bend, count)
         return h, d
 
 
-def _products(d, bend):
+def _products(d, bend, count):
     """What the chain rule adds to the second derivatives."""
-    x, y = d[0], d[1]
-    none = torch.zeros_like(x)
-    return torch.stack([none, none, bend * x * x, bend * x * y, bend * y * y])
+    bent = [bend * part for part in d[:count]]
+    none = torch.zeros_like(bent[0])
+    return torch.stack([none] * count + [bent[i] * d[j] for i in range(count) for j in range(i, count)])
 
 
 class _Separate:
@@ -178,22 +206,23 @@ class _Separate:
     def __init__(self, network, together):
         self._network, self._together, self.copies = network, together, None
 
-    def with_second_derivatives(self, x, y):
+    def with_second_derivatives(self, *inputs):
         network, together = self._network, self._together
-        count = len(x) // together
+        axes, count = len(inputs), len(inputs[0]) // together
+        kinds = axes + axes * (axes + 1) // 2
         self.copies = copies = [
             part.detach().to(ROUGH).expand(count, *part.shape).clone().requires_grad_() for part in network.parameters()
         ]
         # Here groups come first and derivatives second, as batches of matrices.
-        h = ((2 * torch.stack([x, y], dim=1) - 1) * network.stretch).to(ROUGH).reshape(count, together, 2)
-        d = torch.zeros(count, 5, together, 2, dtype=ROUGH)
-        d[:, 0, :, 0], d[:, 1, :, 1] = 2 * network.stretch
+        h, d = network._entry(inputs)
+        h = h.to(ROUGH).unflatten(0, (count, together))
+        d = d.to(ROUGH).unflatten(1, (count, together)).transpose(0, 1)
         for number in range(len(network.layers)):
             weight, bias = copies[2 * number].transpose(1, 2), copies[2 * number + 1]
-            h, d = h @ weight + bias[:, None, :], (d.flatten(1, 2) @ weight).unflatten(1, (5, together))
+            h, d = h @ weight + bias[:, None, :], (d.flatten(1, 2) @ weight).unflatten(1, (kinds, together))
             if number < len(network.layers) - 1:
                 h, slope, bend, _ = network.activation(h)
-                d = slope[:, None] * d + _products(d.transpose(0, 1), bend).transpose(0, 1)
+                d = slope[:, None] * d + _products(d.transpose(0, 1), bend, axes).transpose(0, 1)
         return h.flatten(0, 1), d.transpose(0, 1).flatten(1, 2)
 
 
@@ -233,7 +262,7 @@ def watching(watcher):
         _watcher = before
 
 
-def train(make_residual, settings, seed, waviness=(1.0, 1.0), outputs=1, unknowns=0, begin=None):
+def train(make_residual, settings, seed, waviness=(1.0, 1.0), outputs=1, unknowns=0, begin=None, rise=0.5):
     """Return a network trained by Adam, then L-BFGS, then Newton's steps, each if asked for.
 
     make_residual(*points) gives a function that says how far the equation
@@ -241,7 +270,8 @@ def train(make_residual, settings, seed, waviness=(1.0, 1.0), outputs=1, unknown
     0 at first, 1 for the final polish. waviness is roughly how
     many half-waves the answer has along each input. unknowns: how many numbers
     of the equation to find along the way; they are in network.unknown, from 0.
-    begin(network) may set the first weights in its own way.
+    begin(network) may set the first weights in its own way. rise: the part of Newton's
+    steps during which the hard part of the equation is switched on.
 
     For Newton's steps the residual must be a list of parts, see balance.py; share,
     from 0 to 1, says how much of the hard part of the equation to count.
@@ -284,7 +314,7 @@ def train(make_residual, settings, seed, waviness=(1.0, 1.0), outputs=1, unknown
     _lbfgs(parameters, lambda: closure(1), settings.lbfgs_steps - early)
     if settings.newton_steps:
         done = settings.adam_steps + settings.lbfgs_steps
-        gentle = settings.newton_steps // 2 if done == 0 else 0
+        gentle = round(rise * settings.newton_steps) if done == 0 else 0
         _newton(network, lambda turn: make_residual(*sample(settings.points, len(waviness), seed + turn)),
                 settings.newton_steps, gentle, count)
     return network.requires_grad_(False)

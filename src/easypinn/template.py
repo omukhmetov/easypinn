@@ -66,12 +66,26 @@ def make_channel_template(folder=".", quiet=False):
         print(text("template", points=points, conditions=conditions))
 
 
-def make_flow_template(folder=".", quiet=False):
+def make_flow_template(folder=".", dimensions=2, quiet=False):
     """Write points.csv and conditions.csv for FlowShape: a hot pipe across a flat channel 4 x 1.
 
     Cold fluid enters on the left, flows around the pipe and leaves on the right.
+    dimensions=3 makes a hot ball in a channel 2 x 1 x 1 instead.
     """
+    if dimensions not in (2, 3):
+        fail("dimensions", value=repr(dimensions))
     points, conditions = _new_files(folder)
+    if dimensions == 3:
+        _write(points, ["x", "y", "z", "group"], [[f"{c:.5g}" for c in row[:-1]] + [row[-1]] for row in _ball_in_channel()])
+        _write(conditions, ["group", "type", "value"], [
+            ("inlet", "speed", "16*y*(1-y)*z*(1-z)"), ("inlet", "temperature", 20),
+            ("walls", "wall", ""), ("walls", "insulated", ""),
+            ("ball", "wall", ""), ("ball", "temperature", 80),
+            ("outlet", "outlet", ""),
+        ])
+        if not quiet:
+            print(text("template", points=points, conditions=conditions))
+        return
     length, center, radius, step = 4.0, np.array([1.0, 0.5]), 0.18, 1 / 14
     across, along = np.linspace(0, 1, 15), np.linspace(0, length, 57)[1:-1]
     rows = [(x, y, name) for x, name in ((0.0, "inlet"), (length, "outlet")) for y in across]
@@ -94,6 +108,26 @@ def make_flow_template(folder=".", quiet=False):
     ])
     if not quiet:
         print(text("template", points=points, conditions=conditions))
+
+
+def _ball_in_channel():
+    center, radius, parts = np.array([0.7, 0.5, 0.5]), 0.2, 8
+    axes = [np.linspace(0, 2, 2 * parts + 1), *[np.linspace(0, 1, parts + 1)] * 2]
+    grid = np.stack(np.meshgrid(*axes, indexing="ij"), -1).reshape(-1, 3)
+    on_wall = (np.minimum(grid[:, 1:], 1 - grid[:, 1:]) < 1e-9).any(1)
+    at_end = (grid[:, 0] < 1e-9) | (grid[:, 0] > 2 - 1e-9)
+    names = np.where(on_wall, "walls", np.where(grid[:, 0] < 1, "inlet", "outlet"))
+    rows = [(*place, name) for place, name in zip(grid[on_wall | at_end], names[on_wall | at_end])]
+    for size, count, name in ((1.0, 60, "ball"), (1.3, 80, ""), (1.7, 110, "")):
+        # A spiral from pole to pole spreads points evenly over a ball.
+        number = np.arange(count) + 0.5
+        down, around = np.arccos(1 - 2 * number / count), np.pi * (1 + 5**0.5) * number
+        way = np.stack([np.cos(around) * np.sin(down), np.sin(around) * np.sin(down), np.cos(down)], 1)
+        rows += [(*place, name) for place in center + size * radius * way]
+    inner = grid[~on_wall & ~at_end]
+    inner = inner + np.random.default_rng(0).uniform(-0.15, 0.15, inner.shape) / parts
+    clear = np.linalg.norm(inner - center, axis=1) > 2.1 * radius
+    return rows + [(*place, "") for place in inner[clear]]
 
 
 def make_sensor_template(folder=".", quiet=False):

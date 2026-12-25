@@ -216,14 +216,10 @@ _TEXTS = {
         "ru": "Замечание: само контрольное решение может ошибаться примерно на {error}. Чем больше точек в файле, тем точнее проверка.",
     },
     "bad_flow_type": {
-        "en": '{name}, line {line}: unknown type "{cell}". Use speed, velocity_x, velocity_y, wall, outlet, '
+        "en": '{name}, line {line}: unknown type "{cell}". Use speed, velocity_x, velocity_y, velocity_z, wall, outlet, '
         "temperature, flux or insulated.",
-        "ru": '{name}, строка {line}: незнакомый тип "{cell}". Можно speed, velocity_x, velocity_y, wall, outlet, '
+        "ru": '{name}, строка {line}: незнакомый тип "{cell}". Можно speed, velocity_x, velocity_y, velocity_z, wall, outlet, '
         "temperature, flux или insulated.",
-    },
-    "flat_flow_only": {
-        "en": "The flow itself can only be computed on flat shapes so far: remove the column z.",
-        "ru": "Само течение пока считается только на плоских формах: уберите столбец z.",
     },
     "no_viscosity": {
         "en": "Give the viscosity of the fluid, for example viscosity=0.001 for water in Pa*s.",
@@ -236,8 +232,8 @@ _TEXTS = {
         "Проверьте также density и heat_capacity.",
     },
     "nothing_moves": {
-        "en": "Nothing moves the fluid: give at least one group a speed, velocity_x or velocity_y.",
-        "ru": "Жидкость ничто не движет: задайте хотя бы одной группе speed, velocity_x или velocity_y.",
+        "en": "Nothing moves the fluid: give at least one group a speed or a velocity_x, velocity_y, velocity_z.",
+        "ru": "Жидкость ничто не движет: задайте хотя бы одной группе speed или velocity_x, velocity_y, velocity_z.",
     },
     "no_outlet": {
         "en": "More fluid enters than leaves. Give one group the type outlet.",
@@ -279,6 +275,12 @@ _TEXTS = {
         "ru": "Важно: в жизни такой поток не устоится, он будет раскачиваться примерно раз в {period} с. На картинке "
         "установившееся течение, вокруг которого он качается. Чтобы поток правда устоялся, уменьшите скорость или увеличьте вязкость.",
     },
+    "solid_may_swing": {
+        "en": "Note: the flow is rather fast (Reynolds number {value}). In a solid shape the library does not check whether "
+        "a real flow like this stays steady: behind a body it may start to swing.",
+        "ru": "Учтите: течение довольно быстрое (число Рейнольдса {value}). В объёмной форме библиотека не проверяет, "
+        "останется ли такой поток в жизни установившимся: за телом он может начать раскачиваться.",
+    },
     "leans": {
         "en": "Important: a real flow like this will not keep this form. A small push makes it lean, usually to one of the walls. "
         "For a flow that keeps its form, lower the speed or raise the viscosity.",
@@ -312,10 +314,12 @@ _TEXTS = {
     "show_speed": {"en": "fluid enters at speed {value}", "ru": "жидкость втекает со скоростью {value}"},
     "show_velocity_x": {"en": "velocity x {value}", "ru": "скорость по x {value}"},
     "show_velocity_y": {"en": "velocity y {value}", "ru": "скорость по y {value}"},
+    "show_velocity_z": {"en": "velocity z {value}", "ru": "скорость по z {value}"},
     "show_wall": {"en": "wall at rest", "ru": "неподвижная стенка"},
     "show_outlet": {"en": "fluid leaves", "ru": "жидкость вытекает"},
     "velocity_x": {"en": "velocity x", "ru": "скорость по x"},
     "velocity_y": {"en": "velocity y", "ru": "скорость по y"},
+    "velocity_z": {"en": "velocity z", "ru": "скорость по z"},
     "speed": {"en": "speed", "ru": "скорость"},
     "pressure": {"en": "pressure", "ru": "давление"},
     "need_sensors": {
@@ -399,6 +403,7 @@ _TEXTS = {
     "unit_speed": {"en": "m/s", "ru": "м/с"},
     "unit_velocity_x": {"en": "m/s", "ru": "м/с"},
     "unit_velocity_y": {"en": "m/s", "ru": "м/с"},
+    "unit_velocity_z": {"en": "m/s", "ru": "м/с"},
     "unit_pressure": {"en": "Pa", "ru": "Па"},
     "unit_vorticity": {"en": "1/s", "ru": "1/с"},
     "along_line": {"en": "distance from ({start}) to ({end})", "ru": "расстояние от ({start}) до ({end})"},

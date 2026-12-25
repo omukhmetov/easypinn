@@ -313,11 +313,3 @@ def test_mistakes_in_files_and_settings(channel, tmp_path):
         problem.solve(neuron=5)
     with pytest.raises(EasyPinnError, match="heat must look like"):
         problem.solve(heat=5)
-
-
-def test_solid_shapes_are_refused(tmp_path):
-    from test_solid import cube, save
-
-    points = save(tmp_path / "points.csv", ("x", "y", "z", "group"), cube())
-    with pytest.raises(EasyPinnError, match="flat shapes"):
-        FlowShape(points, {}, viscosity=1)

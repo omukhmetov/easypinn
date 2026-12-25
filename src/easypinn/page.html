@@ -159,6 +159,7 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; overf
         <div class="row">
           <label class="file"><span data-t="load_points"></span><input type="file" id="points" accept=".csv,.txt"></label>
           <button type="button" id="example" data-t="example"></button>
+          <button type="button" id="solid_example" data-t="solid_example" hidden></button>
         </div>
         <p class="note" data-t="shape_note"></p>
         <p class="note"><span data-t="samples"></span> <a id="sample_points" download="points.csv">points.csv</a>, <a id="sample_conditions" download="conditions.csv">conditions.csv</a></p>
@@ -277,14 +278,14 @@ const WORDS = {
     about: "Расчёт теплопередачи и течений без кода. Файлы остаются на этом компьютере.", other: "English",
     task: "Что посчитать?", solid: "Тепло в детали", solid_note: "Установившаяся температура твёрдого тела, плоского или объёмного",
     carried: "Тепло в потоке с известной скоростью", carried_note: "Скорость жидкости вы задаёте сами",
-    flow: "Течение и тепло", flow_note: "Программа сама найдёт скорость, давление и температуру. Плоские формы, установившееся течение",
+    flow: "Течение и тепло", flow_note: "Программа сама найдёт скорость, давление и температуру. Плоская или объёмная форма, установившееся течение",
     shape: "Форма", shape_note: "Файл CSV со столбцами x, y, group (и z для объёмной формы), координаты в метрах. У точек на границе имя группы, у точек внутри пусто.",
-    load_points: "Загрузить points.csv", example: "Открыть готовый пример", samples: "Образцы файлов для Excel:",
+    load_points: "Загрузить points.csv", example: "Открыть готовый пример", solid_example: "Объёмный пример", samples: "Образцы файлов для Excel:",
     edges: "Условия на границе", with_heat: "Считать и температуру", group: "Группа", kind: "Условие", value: "Значение",
     edges_note: "Значение: число или формула с координатами, например 20+5*x или 6*y*(1-y), где координаты в метрах.",
     load_conditions: "Заполнить из conditions.csv", save_conditions: "Скачать эти условия",
     temperature: "температура", flux: "поток тепла", insulated: "теплоизоляция", in_file: "значения из файла",
-    wall: "стенка", speed: "втекает, скорость", outlet: "вытекает", velocity_x: "стенка движется по x", velocity_y: "стенка движется по y", choose: "выберите",
+    wall: "стенка", speed: "втекает, скорость", outlet: "вытекает", velocity_x: "стенка движется по x", velocity_y: "стенка движется по y", velocity_z: "стенка движется по z", choose: "выберите",
     next: "Дальше", optional: "По желанию", empty_note: "Можно перетащить файл прямо сюда. Готовый пример заполнит всё сам, останется нажать «Рассчитать».",
     m_shape: "Форма", m_points: "Точки обучения", m_result: "Результат", s_groups: (n, left) => left ? `осталось выбрать: ${left}` : `групп: ${n}`, s_empty: n => `осталось заполнить: ${n}`, s_changed: n => n ? `изменено настроек: ${n}` : "обычные настройки", s_none: "не заданы",
     inside_points: "Точки внутри формы", points_note: "В этих точках нейросеть учится выполнять уравнение. Они не из points.csv: тот файл задаёт саму форму и контрольный расчёт.",
@@ -293,7 +294,7 @@ const WORDS = {
     numbers_solid: "Свойства материала", numbers_carried: "Свойства жидкости и скорость", numbers_flow: "Свойства жидкости",
     conductivity: "Теплопроводность", source: "Источник тепла внутри", density: "Плотность", heat_capacity: "Теплоёмкость", viscosity: "Вязкость (динамическая)",
     speed_x: "Скорость по x", speed_y: "Скорость по y", speed_z: "Скорость по z",
-    u_conductivity: "Вт/(м·К)", u_source: "Вт/м³", u_density: "кг/м³", u_heat_capacity: "Дж/(кг·К)", u_viscosity: "Па·с", u_speed: "м/с", u_velocity_x: "м/с", u_velocity_y: "м/с", u_temperature: "°C", u_flux: "Вт/м²", u_heat_flux: "Вт/м²", u_pressure: "Па", u_vorticity: "1/с", u_length: "м",
+    u_conductivity: "Вт/(м·К)", u_source: "Вт/м³", u_density: "кг/м³", u_heat_capacity: "Дж/(кг·К)", u_viscosity: "Па·с", u_speed: "м/с", u_velocity_x: "м/с", u_velocity_y: "м/с", u_velocity_z: "м/с", u_temperature: "°C", u_flux: "Вт/м²", u_heat_flux: "Вт/м²", u_pressure: "Па", u_vorticity: "1/с", u_length: "м",
     units: "Если форма начерчена в миллиметрах, разделите координаты в файле на 1000.",
     measured: "Датчики", measured_note: "Программа может найти теплопроводность или поток тепла по измеренным температурам. Поставьте знак ? вместо неизвестного числа и загрузите CSV со столбцами x, y, temperature (и z для объёмной формы), координаты в метрах, температура в °C.",
     load_sensors: "Загрузить sensors.csv", drop_sensors: "Убрать датчики", sensor_example: "Открыть пример с датчиками", sensor_words: s => `${s.name}: измерений ${s.count}, от ${short(s.low)} до ${short(s.high)} °C.`,
@@ -317,26 +318,26 @@ const WORDS = {
     show: "Величина", both: "скорость и температура", newton: "Ньютона", s_speed: "скорость", s_pressure: "давление", s_temperature: "температура", s_heat_flux: "тепловой поток", s_vorticity: "завихренность",
     view: "Вид", v_solid: "В объёме", v_map: "Карта", v_bands: "Полосы", v_lines: "Изолинии", v_arrows: "Стрелки", v_streams: "Линии тока", v_streams_heat: "Линии потока тепла", v_line: "График по линии", v_wall: "График по стенке",
     from: "От точки", to: "до точки", wall_group: "Стенка", no_cut: "без разреза", turn_note: "Поворачивайте мышью, пальцем или стрелками на клавиатуре.",
-    looks: "Цвета и шкала", colors: "Цвета", c_viridis: "от синего к жёлтому", c_turbo: "радуга, как в Ansys", c_coolwarm: "синий и красный", c_gray: "оттенки серого", levels: "Сколько полос или линий", low: "Шкала от", high: "до", with_points: "Показать точки и сетку", by_itself: "сама", s_velocity_x: "скорость по x", s_velocity_y: "скорость по y",
-    a_speed: "скорость", a_velocity: "скорость", a_pressure: "давление", a_temperature: "температура", a_velocity_x: "скорость по x", a_velocity_y: "скорость по y",
+    looks: "Цвета и шкала", colors: "Цвета", c_viridis: "от синего к жёлтому", c_turbo: "радуга, как в Ansys", c_coolwarm: "синий и красный", c_gray: "оттенки серого", levels: "Сколько полос или линий", low: "Шкала от", high: "до", with_points: "Показать точки и сетку", by_itself: "сама", s_velocity_x: "скорость по x", s_velocity_y: "скорость по y", s_velocity_z: "скорость по z",
+    a_speed: "скорость", a_velocity: "скорость", a_pressure: "давление", a_temperature: "температура", a_velocity_x: "скорость по x", a_velocity_y: "скорость по y", a_velocity_z: "скорость по z",
     cut: "Разрез", ask: "Узнать в точке", save_answer: "Скачать ответ в CSV", save_picture: "Скачать картинку",
     shape_words: s => `${s.name}, ${s.sizes} м, точек ${s.points}`,
     need_shape: "Сначала загрузите форму или откройте пример.", need_fields: "Заполните поля, выделенные красным.", need_choice: g => `Выберите условие для группы «${g}».`,
-    flat_only: "Течение пока считается только на плоских формах. Уберите столбец z или выберите другую задачу.", gone: "Программа не отвечает. Проверьте, не закрыто ли её окно, и запустите её снова.",
+    gone: "Программа не отвечает. Проверьте, не закрыто ли её окно, и запустите её снова.",
     p_points: "Точки обучения на форме", p_shape: "Форма с группами точек", p_result: "Картинка с ответом", stale: "Вы изменили данные. Ответ на картинке относится к прежним."
   },
   en: {
     about: "Heat transfer and flow without code. Your files stay on this computer.", other: "Русский",
     task: "What to compute?", solid: "Heat in a part", solid_note: "Steady temperature of a solid body, flat or 3D",
     carried: "Heat in a flow of known speed", carried_note: "You give the speed of the fluid",
-    flow: "Flow and heat", flow_note: "Speed, pressure and temperature are found for you. Flat shapes, steady flow",
+    flow: "Flow and heat", flow_note: "Speed, pressure and temperature are found for you. A flat or 3D shape, steady flow",
     shape: "Shape", shape_note: "A CSV file with columns x, y, group (and z for a 3D shape), coordinates in meters. Points on the outline have a group name; for points inside it is empty.",
-    load_points: "Load points.csv", example: "Open a ready example", samples: "Sample files for Excel:",
+    load_points: "Load points.csv", example: "Open a ready example", solid_example: "3D example", samples: "Sample files for Excel:",
     edges: "Conditions on the outline", with_heat: "Compute the temperature too", group: "Group", kind: "Condition", value: "Value",
     edges_note: "A value is a number or a formula with coordinates, such as 20+5*x or 6*y*(1-y), with coordinates in meters.",
     load_conditions: "Fill in from conditions.csv", save_conditions: "Download these conditions",
     temperature: "temperature", flux: "heat flux", insulated: "insulated", in_file: "values from the file",
-    wall: "wall", speed: "flows in, speed", outlet: "flows out", velocity_x: "wall moves along x", velocity_y: "wall moves along y", choose: "choose",
+    wall: "wall", speed: "flows in, speed", outlet: "flows out", velocity_x: "wall moves along x", velocity_y: "wall moves along y", velocity_z: "wall moves along z", choose: "choose",
     next: "Next", optional: "If you like", empty_note: "You can drop the file right here. A ready example fills in everything: just press Calculate.",
     m_shape: "Shape", m_points: "Training points", m_result: "Result", s_groups: (n, left) => left ? `left to choose: ${left}` : `groups: ${n}`, s_empty: n => `left to fill in: ${n}`, s_changed: n => n ? `settings changed: ${n}` : "usual settings", s_none: "none",
     inside_points: "Points inside the shape", points_note: "At these points the network learns to satisfy the equation. They are not from points.csv: that file gives the shape itself and the reference calculation.",
@@ -345,7 +346,7 @@ const WORDS = {
     numbers_solid: "Material", numbers_carried: "Fluid and its speed", numbers_flow: "Fluid",
     conductivity: "Thermal conductivity", source: "Heat source inside", density: "Density", heat_capacity: "Heat capacity", viscosity: "Dynamic viscosity",
     speed_x: "Speed along x", speed_y: "Speed along y", speed_z: "Speed along z",
-    u_conductivity: "W/(m·K)", u_source: "W/m³", u_density: "kg/m³", u_heat_capacity: "J/(kg·K)", u_viscosity: "Pa·s", u_speed: "m/s", u_velocity_x: "m/s", u_velocity_y: "m/s", u_temperature: "°C", u_flux: "W/m²", u_heat_flux: "W/m²", u_pressure: "Pa", u_vorticity: "1/s", u_length: "m",
+    u_conductivity: "W/(m·K)", u_source: "W/m³", u_density: "kg/m³", u_heat_capacity: "J/(kg·K)", u_viscosity: "Pa·s", u_speed: "m/s", u_velocity_x: "m/s", u_velocity_y: "m/s", u_velocity_z: "m/s", u_temperature: "°C", u_flux: "W/m²", u_heat_flux: "W/m²", u_pressure: "Pa", u_vorticity: "1/s", u_length: "m",
     units: "If your shape is drawn in millimeters, divide the coordinates in the file by 1000.",
     measured: "Sensors", measured_note: "The conductivity or a heat flux can be found from measured temperatures. Write ? for the unknown number and load a CSV file with columns x, y, temperature (and z for a 3D shape), coordinates in meters, temperature in °C.",
     load_sensors: "Load sensors.csv", drop_sensors: "Remove the sensors", sensor_example: "Open an example with sensors", sensor_words: s => `${s.name}: ${s.count} measurements, from ${short(s.low)} to ${short(s.high)} °C.`,
@@ -369,12 +370,12 @@ const WORDS = {
     show: "Quantity", both: "speed and temperature", newton: "Newton", s_speed: "speed", s_pressure: "pressure", s_temperature: "temperature", s_heat_flux: "heat flux", s_vorticity: "vorticity",
     view: "View", v_solid: "In 3D", v_map: "Map", v_bands: "Bands", v_lines: "Contour lines", v_arrows: "Arrows", v_streams: "Streamlines", v_streams_heat: "Heat paths", v_line: "Graph along a line", v_wall: "Graph along a wall",
     from: "From", to: "to", wall_group: "Wall", no_cut: "no cut", turn_note: "Turn it with the mouse, a finger or the arrow keys.",
-    looks: "Colors and scale", colors: "Colors", c_viridis: "blue to yellow", c_turbo: "rainbow, as in Ansys", c_coolwarm: "blue and red", c_gray: "shades of gray", levels: "How many bands or lines", low: "Scale from", high: "to", with_points: "Show points and mesh", by_itself: "auto", s_velocity_x: "velocity x", s_velocity_y: "velocity y",
-    a_speed: "speed", a_velocity: "speed", a_pressure: "pressure", a_temperature: "temperature", a_velocity_x: "velocity x", a_velocity_y: "velocity y",
+    looks: "Colors and scale", colors: "Colors", c_viridis: "blue to yellow", c_turbo: "rainbow, as in Ansys", c_coolwarm: "blue and red", c_gray: "shades of gray", levels: "How many bands or lines", low: "Scale from", high: "to", with_points: "Show points and mesh", by_itself: "auto", s_velocity_x: "velocity x", s_velocity_y: "velocity y", s_velocity_z: "velocity z",
+    a_speed: "speed", a_velocity: "speed", a_pressure: "pressure", a_temperature: "temperature", a_velocity_x: "velocity x", a_velocity_y: "velocity y", a_velocity_z: "velocity z",
     cut: "Cut", ask: "Get the value here", save_answer: "Download the answer as CSV", save_picture: "Download the picture",
     shape_words: s => `${s.name}, ${s.sizes} m, ${s.points} points`,
     need_shape: "Load a shape or open the example first.", need_fields: "Fill in the fields marked in red.", need_choice: g => `Choose a condition for group "${g}".`,
-    flat_only: "Flow can only be computed on flat shapes so far. Remove the column z or choose another task.", gone: "The program does not answer. Check that its window is open, or start it again.",
+    gone: "The program does not answer. Check that its window is open, or start it again.",
     p_points: "Training points on the shape", p_shape: "Shape with groups of points", p_result: "Picture of the answer", stale: "You changed the input. The answer shown belongs to the earlier input."
   }
 };
@@ -383,8 +384,9 @@ const COLORS = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b"
 const FIELDS = { solid: ["conductivity", "source"], carried: ["conductivity", "density", "heat_capacity", "source"], flow: ["viscosity", "density", "conductivity", "heat_capacity"] };
 const HEAT_NETWORK = ["layers", "neurons", "newton_steps", "points", "adam_steps", "lbfgs_steps", "learning_rate", "activation", "outline_weight"];
 const NETWORK = ["layers", "neurons", "adam_steps", "lbfgs_steps", "learning_rate", "activation", "outline_weight"];
+const usualFor = kind => START.usual[(task == "flow" && shape?.axes.length == 3 ? "solid_" : "") + kind + "quality"][$("quality").value];
 const shown = () => task == "flow" ? ["layers", "neurons", "newton_steps", ...NETWORK.slice(2)] : NETWORK;
-const MOTION = ["wall", "speed", "outlet", "velocity_x", "velocity_y"], HEAT = ["temperature", "flux", "insulated"];
+const MOTION = () => ["wall", "speed", "outlet", ...shape.axes.map(axis => "velocity_" + axis)], HEAT = ["temperature", "flux", "insulated"];
 const SILENT = ["wall", "outlet", "insulated", "in_file", ""];
 let language = (localStorage.getItem("easypinn-language") || (navigator.language.startsWith("ru") ? "ru" : "en"));
 let task = "solid", shape = null, sensors = null, job = null, answered = null, asked = null, picture = 0;
@@ -448,7 +450,7 @@ const PATTERNS = {  // small drawings of a wall with a round body in it
   walls: [[6,5],[17,4],[29,6],[40,4],[53,5],[66,4],[78,6],[91,4],[104,5],[116,4],[6,53],[18,54],[31,52],[44,54],[57,53],[70,54],[83,52],[96,54],[115,53],[60,15],[71,20],[75,30],[71,40],[60,45],[49,40],[45,30],[49,20],[25,28],[98,31],[9,20],[112,40]]
 };
 function drawPlacing() {
-  const usual = START.usual[task == "flow" ? "flow_quality" : "quality"][$("quality").value];
+  const usual = usualFor(task == "flow" ? "flow_" : "");
   $("count").value = net.points || ""; $("count").placeholder = usual.points;
   $("patterns").replaceChildren(...Object.entries(PATTERNS).map(([name, dots]) => {
     const label = el("label", {}, el("input", { type: "radio", name: "layout", value: name, checked: name == placing.layout, onchange: () => { placing.layout = name; drawPlacing(); $("patterns").querySelector(":checked").focus(); redrawPoints(); } }));
@@ -477,9 +479,8 @@ function drawSummaries() {
     place.classList.toggle("done", state === true); place.classList.toggle("need", state === "need"); place.classList.toggle("set", state === "set");
     if (!place.classList.contains("extra")) place.querySelector(".mark").textContent = state === true ? "✓" : [...document.querySelectorAll("#steps .mark")].indexOf(place.querySelector(".mark")) + 1;
   };
-  const wrong = shape && task == "flow" && shape.axes.length == 3;
   say("s_task", T(task), true);
-  say("s_shape", $("shape_words").textContent, wrong ? "need" : !!shape);
+  say("s_shape", $("shape_words").textContent, !!shape);
   let left = 0;
   if (shape) for (const { name } of shape.groups) {
     const parts = task == "flow" ? ($("heat").checked ? ["motion", "heat"] : ["motion"]) : ["heat"];
@@ -520,8 +521,8 @@ function drawTask() {
     return el("label", {}, el("span", {}, words + ", ", el("span", { className: "unit", textContent: unit })),
       el("input", { type: "text", name, value: typed[task][name], oninput() { typed[task][name] = this.value; this.classList.remove("wrong"); touched(); } }));
   }));
-  $("points_problem").textContent = shape && task == "flow" && shape.axes.length == 3 ? T("flat_only") : "";
   $("second").hidden = task != "flow" || !warm;
+  $("solid_example").hidden = task != "flow";
   $("network_title").textContent = T(task == "flow" && warm ? "flow_network" : "network");
   drawNetwork(); drawRows(); drawPlacing(); drawSummaries();
 }
@@ -534,8 +535,8 @@ function drawNetwork() {
     const before = name == "outline_weight" ? START.usual.outline_weight[weights] : name == "sensor_weight" ? START.usual.sensor_weight : name == "seed" ? 0 : usual[name];
     return el("label", {}, words, el("input", { type: "text", inputMode: "decimal", placeholder: before, value: store[name] || "", oninput() { store[name] = this.value; touched(); } }));
   }));
-  fill($("network"), net, task, [...shown(), ...(sensors && task != "flow" ? ["sensor_weight"] : []), "seed"], task == "flow" ? START.usual.flow_quality[$("quality").value] : usual);
-  const warm = START.usual.heat_quality[$("quality").value];
+  fill($("network"), net, task, [...shown(), ...(sensors && task != "flow" ? ["sensor_weight"] : []), "seed"], usualFor(task == "flow" ? "flow_" : ""));
+  const warm = usualFor("heat_");
   fill($("heat_network"), heatNet, "heat", HEAT_NETWORK, warm);
   // What is typed for the first network is the usual value for the second one.
   const inherit = () => [...$("heat_network").querySelectorAll("input")].forEach((box, i) => {
@@ -557,7 +558,7 @@ function drawRows() {
     const parts = task == "flow" ? (warm ? ["motion", "heat"] : ["motion"]) : ["heat"];
     const block = el("div", { className: "group" }, el("b", {}, el("span", { className: "dot", style: `background:${COLORS[index % 10]}` }), group.name));
     parts.forEach(part => {
-      const it = now[part], kinds = part == "motion" ? MOTION : [...(group.in_file && task != "flow" ? ["in_file"] : []), ...HEAT];
+      const it = now[part], kinds = part == "motion" ? MOTION() : [...(group.in_file && task != "flow" ? ["in_file"] : []), ...HEAT];
       const list = el("select", { ariaLabel: `${group.name}: ${T("kind")}` });
       if (part == "heat" && !kinds.includes(it.kind)) list.append(option("", T("choose"), true));
       list.append(...kinds.map(kind => option(kind, T(kind), kind == it.kind)));
@@ -585,7 +586,7 @@ function conditions() {
 function takeConditions(found) {
   for (const [group, given] of Object.entries(found)) for (const [kind, value] of Object.entries(given)) {
     chosen[group] ??= {};
-    chosen[group][MOTION.includes(kind) ? "motion" : "heat"] = { kind, value: String(value) };
+    chosen[group][HEAT.includes(kind) ? "heat" : "motion"] = { kind, value: String(value) };
     if (kind == "outlet" && !HEAT.some(name => name in given)) chosen[group].heat = { kind: "insulated", value: "" };
   }
   if (task == "flow") $("heat").checked = Object.values(found).some(given => HEAT.some(name => name in given));
@@ -640,7 +641,7 @@ function drawView() {
   const kind = $("kind").value, both = flow && answered.heat && ["map", "bands", "lines"].includes(kind);
   // At a wall the speed is known: it is that of the wall.
   refill($("what"), [...(both ? [["", T("both")]] : []),
-    ...[...(!flow ? [] : kind == "wall" ? ["pressure", "vorticity"] : ["speed", "pressure", "velocity_x", "velocity_y", "vorticity"]), ...(warm ? ["temperature", "heat_flux"] : [])].map(name => [name, T("s_" + name)])]);
+    ...[...(!flow ? [] : kind == "wall" ? ["pressure", "vorticity"] : ["speed", "pressure", ...axes.map(axis => "velocity_" + axis), "vorticity"]), ...(warm ? ["temperature", "heat_flux"] : [])].map(name => [name, T("s_" + name)])]);
   refill($("axis"), [...axes.map(a => [a, a]), ...(kind == "solid" ? [["", T("no_cut")]] : [])], answered.thin);
   refill($("wall"), groups.map(group => [group.name, group.name]), answered.wall);
   refill($("colors"), ["viridis", "turbo", "coolwarm", "gray"].map(name => [name, T("c_" + name)]));
@@ -767,11 +768,13 @@ $("conditions").onchange = async event => {
   try { takeConditions((await send("/conditions", { shape: shape.shape, task, name: file.name }, file)).conditions); touched(); drawTask(); }
   catch (error) { $("conditions_problem").textContent = error.message; }
 };
-$("example").onclick = async () => {
+const openExample = async kind => {
   $("points_problem").textContent = "";
-  try { const found = await send("/example", { task }); takeShape(found); typed[task] = { ...found.fields }; takeConditions(found.conditions); drawTask(); }
+  try { const found = await send("/example", { task: kind }); takeShape(found); typed[task] = { ...found.fields }; takeConditions(found.conditions); drawTask(); }
   catch (error) { openStep("s_shape"); $("points_problem").textContent = error.message; }
 };
+$("example").onclick = () => openExample(task);
+$("solid_example").onclick = () => openExample("solid_flow");
 $("sensors").onchange = async event => {
   const file = event.target.files[0]; event.target.value = "";
   if (!file) return;
@@ -822,7 +825,6 @@ $("form").onsubmit = async event => {
   $("problem").textContent = "";
   try {
     if (!shape) { openStep("s_shape"); throw new Error(T("need_shape")); }
-    if (task == "flow" && shape.axes.length == 3) throw new Error(T("flat_only"));
     let rows;
     try { rows = conditions(); } catch (error) { openStep("s_edges"); throw error; }
     const empty = [...$("numbers").querySelectorAll("input"), ...$("rows").querySelectorAll("input:not([hidden])")].filter(box => !box.value.trim());
@@ -842,7 +844,7 @@ $("form").onsubmit = async event => {
   } catch (error) { busy(false); $("problem").textContent = error.message; }
 };
 function busy(on) {
-  $("go").disabled = $("points").disabled = $("example").disabled = $("sensor_example").disabled = $("empty_load").disabled = $("empty_example").disabled = on; $("working").hidden = !on;
+  $("go").disabled = $("points").disabled = $("example").disabled = $("solid_example").disabled = $("sensor_example").disabled = $("empty_load").disabled = $("empty_example").disabled = on; $("working").hidden = !on;
   $("stop").disabled = false;
   if (on) {
     answered = null; $("told").textContent = $("result_problem").textContent = ""; $("filled").style.clipPath = ""; $("working_words").textContent = T("working", 1, asked.heat ? 2 : 1, 0);

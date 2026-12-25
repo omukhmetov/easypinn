@@ -33,7 +33,7 @@ The page is in English and Russian; the switch is at the top.
 | Heating and cooling of a rod | `Heat1D` | u_t = diffusivity · u_xx |
 | Steady temperature of a plate | `Poisson2D` | −conductivity · (u_xx + u_yy) = source |
 | The same on any shape from a CSV file, flat or 3D | `PoissonShape` | −conductivity · (u_xx + u_yy + u_zz) = source |
-| Fluid flow and the heat in it, on a flat shape from a CSV file | `FlowShape` | the Navier–Stokes equations |
+| Fluid flow and the heat in it, on any shape from a CSV file, flat or 3D | `FlowShape` | the Navier–Stokes equations |
 
 ## Your own shape: two CSV files
 
@@ -130,7 +130,7 @@ is marked in `conditions.csv`: `hole,flux,?`. The page works the same way: write
 
 ## The flow itself, with heat
 
-`FlowShape` finds the velocity, the pressure and, if temperatures are given, the temperature of the fluid. So far it works only on flat shapes.
+`FlowShape` finds the velocity, the pressure and, if temperatures are given, the temperature of the fluid. The shape may be flat or 3D.
 
 ```python
 from easypinn import FlowShape, make_flow_template
@@ -161,11 +161,28 @@ outlet,outlet,
 
 - `speed`: how fast the fluid flows in through the group. `outlet`: here it flows out.
 - `wall`: a wall at rest. A group without a condition for the motion is a wall too.
-- `velocity_x`, `velocity_y`: the velocity of a moving wall.
+- `velocity_x`, `velocity_y` (and `velocity_z` in 3D): the velocity of a moving wall.
 - Heat: `temperature`, `flux` or `insulated`. Without these lines only the flow is computed.
 
 Use one system of units for all quantities, for example SI. The temperature does not affect the flow:
 the rising of heated fluid is not included. With heat, a calculation takes about 4 minutes on four cores, and about 35 seconds in `fast` mode.
+
+### A flow in 3D
+
+Everything is the same, only `points.csv` has a column `z`. A ready example is a hot ball in a square channel:
+
+```python
+make_flow_template("ball", dimensions=3)
+
+problem = FlowShape("ball/points.csv", "ball/conditions.csv",
+                    viscosity=0.05, density=1, conductivity=0.05, heat_capacity=1)
+result = problem.solve("fast")
+result.plot(what="speed", y=0.5)       # a cut through the ball
+result.at(x=1.5, y=0.5, z=0.5)
+```
+
+On the page it opens with the button "3D example" of the task "Flow and heat". With heat a calculation takes about 4.5 minutes on four cores,
+and about 2 minutes in `fast` mode. The check on a fine mesh needs about 3 GB of memory, more for a fast flow.
 
 ## Kinds of pictures
 
@@ -182,7 +199,7 @@ result.plot(view="wall", group="pipe", what="pressure")                 # a grap
 | Parameter | What it is |
 | --- | --- |
 | `view` | `"map"`, `"bands"`, `"lines"`, `"arrows"`, `"streams"`, `"line"`, `"wall"` |
-| `what` | `"temperature"`, `"heat_flux"`; for a flow also `"speed"`, `"pressure"`, `"velocity_x"`, `"velocity_y"`, `"vorticity"` |
+| `what` | `"temperature"`, `"heat_flux"`; for a flow also `"speed"`, `"pressure"`, `"velocity_x"`, `"velocity_y"`, `"velocity_z"` (in 3D), `"vorticity"` |
 | `colors`, `levels`, `low`, `high` | the colors (`"viridis"`, `"turbo"`, `"coolwarm"`, `"gray"`), the number of bands or lines, the limits of the scale |
 | `points=True`, `units=True` | show the points and the mesh; write SI units |
 | `x`, `y` or `z`; `turn`, `tilt` | where a 3D shape is cut, and from which side it is seen |
@@ -265,6 +282,15 @@ and their usual numbers are different:
 | `adam_steps`, `lbfgs_steps` | 0 | 0 | 0 |
 | `outline_weight` | 3 | 3 | 3 |
 
+For a 3D shape each step costs more, so the usual numbers are smaller:
+
+| Setting of `FlowShape` in 3D | fast | normal | high |
+| --- | --- | --- | --- |
+| `layers`, `neurons` | 3 of 24 | 3 of 26 | 3 of 34 |
+| `points` | 1200 | 1500 | 2800 |
+| `newton_steps`: Newton steps for the flow | 25 | 60 | 100 |
+| `newton_steps` in `heat={...}`: for the temperature | 20 | 35 | 60 |
+
 Adam and L-BFGS can be turned on here too; then they run before the Newton steps. `newton_steps` and `outline_weight`
 given directly in `solve()` apply only to the network for the flow. A Newton step quickly becomes expensive: with twice as many
 neurons it takes about ten times longer.
@@ -292,8 +318,10 @@ What does not work well yet:
   turbulence are not computed.
 - If the reference calculation does not find a steady flow either, the library does not start and tells you up to which speed
   or viscosity one can be found.
-- 3D flows, flows that change with time, and heating over time on a shape from a CSV file.
+- Flows that change with time, and heating over time on a shape from a CSV file.
 
+- 3D flows with sharp edges and few points in the file. Where a moving lid meets a wall at rest, the error stays above 5% (see the table).
+  In 3D the library does not check whether a small push would make the flow swing; above a Reynolds number of about 100 it says so.
 ### What was checked for flows
 
 `normal` mode, different viscosities and speeds, error of velocity / pressure / temperature in percent. Version 0.9.0 was computed
@@ -321,6 +349,20 @@ at the same places of the same shapes; a dash means that it was not run for comp
 
 Faster, flow only: the step at Re 450 0.3 / 2.0; the bend at Re 306 1.2 / 3.0; the wing at Re 337 1.1 / 5.3; the box with a lid
 at Re 400 1.8 / 1.5, at Re 600 2.1 / 1.4, at Re 1000 3.9 / 5.3 (where the reference calculation itself is already rough).
+3D shapes, version 0.11.0, `normal` mode. In the faster flow around the ball the reference calculation itself may be off by about 4%:
+
+| Case | Re | Velocity / pressure / temperature |
+| --- | --- | --- |
+| Round pipe | 13 | 0.3 / 0.6 / – |
+| Square channel | 12 | 0.3 / 1.0 / – |
+| Bend of a square channel | 32 | 1.3 / 1.3 / – |
+| Step | 29 | 1.8 / 2.2 / – |
+| Cube in the middle of a channel | 11 | 3.2 / 2.7 / – |
+| Cube on the floor of a channel | 19 | 2.7 / 4.5 / – |
+| Hot ball in a channel (the ready example) | 11 | 1.4 / 1.9 / 1.3 |
+| The same, viscosity and conductivity 10 times lower | 113 | 3.6 / 6.5 / 8.5 |
+| Cube-shaped box with a moving lid | 10 | 6.4 / 9.8 / – |
+
 Each case was computed once. In `fast` mode the errors are several times larger: it is fine for a trial, not for conclusions.
 
 ## Installing from the folder
@@ -338,6 +380,7 @@ A classic PINN: a multilayer network whose weights are all trained
 (first with Adam, then L-BFGS, and with Newton steps for a flow) so that the equation holds at random points of the domain.
 For a flow the random points are joined into small cells, and the network learns to balance the forces and the heat in them: what enters a cell
 must also leave it. At sharp edges this is more reliable than looking at the equation in single points, where its terms grow without limit.
+In 3D the network also gets a hint: how close a place is to a body in the flow or to a sharp edge.
 
 ## License
 

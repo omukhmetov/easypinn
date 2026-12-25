@@ -163,3 +163,19 @@ def test_training_points_are_shown_and_used(page):
     status, content = page.ask("GET", "/places.png", asked | {"placing": wrong})
     assert status == 400 and "zone" in content.decode()
     assert page.finish(page.post("/solve", order | {"placing": placing})["job"])["state"] == "done"
+
+
+def test_solid_flow_on_the_page(page, monkeypatch):
+    monkeypatch.setattr("easypinn.solid_flow._REFINED", 0)  # one classical answer is enough here
+    example, order = page.order("solid_flow", task="flow")
+    assert example["axes"] == ["x", "y", "z"]
+    places = page.get("/places.png", shape=example["shape"], task="flow", quality="fast", count="200")
+    assert places.startswith(b"\x89PNG")
+    begun = page.post("/solve", order)
+    assert 5 < begun["reynolds"] < 20
+    report = page.finish(begun["job"])
+    assert report["state"] == "done" and set(report["errors"]) == {"velocity", "pressure", "temperature"}
+    model = json.loads(page.get("/solid", job=begun["job"], what="velocity_z", axis="y", value="0.5"))
+    assert len(model["nodes"]) == len(model["values"]) and "m/s" in model["label"]
+    values = page.post("/value", {"x": "1.5", "y": "0.5", "z": "0.5"}, job=begun["job"])["values"]
+    assert set(values) >= {"velocity_x", "velocity_y", "velocity_z", "speed", "pressure", "temperature"}

@@ -342,25 +342,31 @@ class FlowResult(FieldResult):
 
     def _fields(self, *place):
         place = np.broadcast_arrays(*(np.asarray(part, float) for part in place))
-        u, v, p = (
-            part.numpy().reshape(place[0].shape)
-            for part in self._function(*(torch.tensor(part.ravel(), dtype=DTYPE) for part in place))
-        )
-        found = {"velocity_x": u, "velocity_y": v, "speed": np.hypot(u, v), "pressure": p}
+        with torch.no_grad():
+            *velocity, pressure = (
+                part.numpy().reshape(place[0].shape)
+                for part in self._function(*(torch.tensor(part.ravel(), dtype=DTYPE) for part in place))
+            )
+        found = {f"velocity_{axis}": part for axis, part in zip("xyz", velocity)}
+        found |= {"speed": np.sqrt(sum(part**2 for part in velocity)), "pressure": pressure}
         if self._heat:
             found["temperature"] = self._heat._evaluate(*place)
         return found
 
-    def at(self, x, y):
-        """Everything known at one point: {"velocity_x": ..., "pressure": ..., ...}."""
+    def at(self, x, y, z=None):
+        """Everything known at one point: {"velocity_x": ..., "pressure": ..., ...}. z is needed for solid shapes."""
         shape = self.problem.geometry
-        place = number("x", x), number("y", y)
+        given = {"x": x, "y": y} if z is None else {"x": x, "y": y, "z": z}
+        if len(given) != shape.dimensions:
+            fail("wrong_place", axes=", ".join(shape.axes))
+        place = [number(name, value) for name, value in given.items()]
         if not shape.contains(*place):
             fail("outside_shape", place=shape.place(place))
         return {name: float(value) for name, value in self._fields(*place).items()}
 
     def _known(self):
-        names = ["speed", "pressure", "velocity_x", "velocity_y", "vorticity"]
+        axes = self.problem.geometry.axes
+        names = ["speed", "pressure", *(f"velocity_{axis}" for axis in axes), "vorticity"]
         return names + (["temperature", "heat_flux"] if self._heat else [])
 
     def _usual(self, view):
@@ -372,7 +378,7 @@ class FlowResult(FieldResult):
 
     def _errors_of(self):
         speed = self.errors["velocity"]
-        return {**self.errors, "speed": speed, "velocity_x": speed, "velocity_y": speed}
+        return {**self.errors, "speed": speed, **{f"velocity_{axis}": speed for axis in "xyz"}}
 
     def _vector(self, x, y):
         found = self._fields(x, y)
@@ -383,7 +389,11 @@ class FlowResult(FieldResult):
 
     def _field(self, name, *place):
         if name == "vorticity":
-            return _slopes(lambda *at: self._function(*at)[1], *place)[0] - _slopes(lambda *at: self._function(*at)[0], *place)[1]
+            slopes = [_slopes(lambda *at: self._function(*at)[axis], *place) for axis in range(len(place))]
+            if len(place) == 2:
+                return slopes[1][0] - slopes[0][1]
+            turns = [slopes[(a + 2) % 3][(a + 1) % 3] - slopes[(a + 1) % 3][(a + 2) % 3] for a in range(3)]
+            return np.sqrt(sum(turn**2 for turn in turns))
         if name == "heat_flux":
             return self._heat._field(name, *place)
         return self._fields(*place)[name]

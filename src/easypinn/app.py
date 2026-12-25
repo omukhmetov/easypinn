@@ -27,7 +27,7 @@ from .placing import Placing
 from .result import COLORS
 from .shape import SENSOR_WEIGHT, Flux, PoissonShape, read_conditions, read_sensors
 from .template import make_channel_template, make_flow_template, make_sensor_template, make_template
-from .training import FLOW_QUALITY, HEAT_QUALITY, QUALITY, sample, settings_for, watching
+from .training import FLOW_QUALITY, HEAT_QUALITY, QUALITY, SOLID_FLOW_QUALITY, SOLID_HEAT_QUALITY, sample, settings_for, watching
 
 _LIMIT = 50  # megabytes in one request
 _WHOLE = ("layers", "neurons", "points", "adam_steps", "lbfgs_steps", "newton_steps")
@@ -43,8 +43,11 @@ EXAMPLES = {
         "viscosity": "0.1", "density": "1", "conductivity": "0.1", "heat_capacity": "1",
     }),
 }
+SOLID_FLOW_EXAMPLE = (lambda folder, quiet: make_flow_template(folder, dimensions=3, quiet=quiet), {
+    "viscosity": "0.05", "density": "1", "conductivity": "0.05", "heat_capacity": "1",
+})
 SENSOR_EXAMPLE = (make_sensor_template, {"conductivity": "?", "source": "0"})
-_TASKS = {**EXAMPLES, "sensors": SENSOR_EXAMPLE}  # "sensors" is the task "solid" with measurements
+_TASKS = {**EXAMPLES, "solid_flow": SOLID_FLOW_EXAMPLE, "sensors": SENSOR_EXAMPLE}  # "sensors" is the task "solid" with measurements
 
 
 class _Stopped(Exception):
@@ -151,7 +154,7 @@ class Workshop:
         """The conditions file as {group: {type: value}}, to fill in the table on the page."""
         shape, file = self._shape(key), self._keep(name, content)
         found = {}
-        if task == "flow":
+        if task in ("flow", "solid_flow"):
             found = read_flow_conditions(file)
         else:
             for group, condition in read_conditions(file).items():
@@ -275,7 +278,7 @@ class Workshop:
 
         shape, flow = self._shape(key), given.get("task") == "flow"
         count = _settings({"points": given.get("count", "")})
-        settings = settings_for(given.get("quality"), count, FLOW_QUALITY if flow else None)
+        settings = settings_for(given.get("quality"), count, (SOLID_FLOW_QUALITY if shape.dimensions == 3 else FLOW_QUALITY) if flow else None)
         placing = Placing(shape, (FlowShape if flow else PoissonShape)._follow, **_placing(json.loads(given.get("placing") or "{}")))
         seed = int(_number("seed", given.get("seed") or "0"))
         places = placing.spread(*sample(min(settings.points, 20000), shape.dimensions, seed))
@@ -376,8 +379,10 @@ def usual_settings():
         "flow": FlowShape._extra_settings["outline_weight"],
     }
     return {"quality": {name: asdict(settings) for name, settings in QUALITY.items()},
-            "flow_quality": {name: asdict(settings) for name, settings in FLOW_QUALITY.items()}, 
-            "heat_quality": {name: asdict(settings) for name, settings in HEAT_QUALITY.items()}, "outline_weight": weights,
+            "flow_quality": {name: asdict(settings) for name, settings in FLOW_QUALITY.items()},
+            "solid_flow_quality": {name: asdict(settings) for name, settings in SOLID_FLOW_QUALITY.items()},
+            "heat_quality": {name: asdict(settings) for name, settings in HEAT_QUALITY.items()},
+            "solid_heat_quality": {name: asdict(settings) for name, settings in SOLID_HEAT_QUALITY.items()}, "outline_weight": weights,
             "sensor_weight": SENSOR_WEIGHT}
 
 

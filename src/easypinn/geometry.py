@@ -6,12 +6,15 @@ points inside have an empty group. Order does not matter. Optional columns:
 value (the boundary value of a point) and nx, ny, nz (direction outward).
 """
 
+import copy
 import csv
 
 import numpy as np
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 from scipy.spatial import Delaunay, cKDTree
 
-from .mesh import measures, outline, outward_normals
+from .mesh import measures, outline, outward_normals, without_flat_cells
 from .messages import fail, text
 from .tables import Table
 
@@ -122,7 +125,7 @@ class Geometry:
 
     def _make_mesh(self, inside):
         # Whether places are inside, by the outline alone, and whether they almost touch it.
-        self.encloses, self.hugs = inside.contains, inside.hugs
+        self.encloses, self.hugs, self.fills = inside.contains, inside.hugs, inside.cells
         nodes = self.points
         on_outline = np.zeros(len(nodes), bool)
         on_outline[self._outline] = True
@@ -177,6 +180,27 @@ class Geometry:
                 self._no_group(nodes[bare])
             if len(lost) > 0.03 * len(self._outline):
                 fail("unclear_surface", name=self.name, place=self.place(nodes[lost[0]]))
+
+    def without_slits(self):
+        """The same solid made of cells that all have a volume, for a fluid that must not get between them."""
+        nodes, cells, parents = without_flat_cells(self.nodes, self.cells)
+        whole = copy.copy(self)
+        whole.nodes, whole.cells = nodes, cells
+        whole.faces, whole._behind = outline(cells)
+        whole.normals = outward_normals(nodes, whole.faces, whole._behind)
+        surface = set(whole.faces.ravel().tolist())
+        whole.groups = {}
+        for name, members in self.groups.items():
+            own = set(members)
+            for number, corners in enumerate(parents, len(self.nodes)):
+                if number in surface and own.issuperset(corners):
+                    own.add(number)
+            whole.groups[name] = [*members, *sorted(own - set(members))]
+        whole.points = nodes
+        whole.file_values = {
+            name: {member: self.file_values[name].get(member) for member in members} for name, members in whole.groups.items()
+        }
+        return whole
 
     def _no_group(self, places):
         fail("no_group_point", name=self.name, count=len(places), place=self.place(places[0]))
@@ -255,6 +279,7 @@ class _Surface:
     def __init__(self, name, points, outline_points, normals, groups=()):
         self._spots = spots = points[outline_points]
         self._d = d = points.shape[1]
+        self._planes = None  # directions of the flat faces that each point lies on
         self._tree = cKDTree(spots)
         # Ignore copies of neighbors lying across a thin wall: use few of them.
         k = min(9 if d == 3 else 4, len(spots) - 1)
@@ -294,6 +319,11 @@ class _Surface:
                 own = self._by_group(groups, toward)
                 clear = np.linalg.norm(own, axis=1) > 0.3
                 self._normals[clear] = own[clear]
+                own = self._by_planes(toward)
+                known = self._normals / np.linalg.norm(self._normals, axis=1)[:, None]
+                fits = (np.abs(np.einsum("ipk,ik->ip", self._planes, known)) > 0.9).any(1)
+                clear = (np.linalg.norm(own, axis=1) > 0.3) & ~fits
+                self._normals[clear] = own[clear]
         self._normals = self._normals / np.linalg.norm(self._normals, axis=1)[:, None]
 
     def _by_group(self, groups, toward):
@@ -314,6 +344,44 @@ class _Surface:
             flat = axes[:, :, 0]
             flat = flat * np.where((flat * toward[members]).sum(1) > 0, -1.0, 1.0)[:, None]
             total[members] += flat * smooth[:, None]
+        return total
+
+    def _by_planes(self, toward):
+        """Outward direction at points that lie on flat faces, even small ones; zero elsewhere.
+
+        A face is a plane through the point, two of its closest neighbors and one more.
+        Where several meet, their directions are added. Points with a close neighbor on
+        none of these planes lie on a curved surface and are left out.
+        """
+        total = np.zeros_like(self._spots)
+        self._planes = np.zeros((len(total), 3, 3))
+        distance, near = self._tree.query(self._spots, k=min(15, len(self._spots)))
+        for point in range(len(total)):
+            gap = distance[point, 1:4].mean()
+            around = distance[point, 1:] < 1.7 * gap
+            offsets = (self._spots[near[point, 1:][around]] - self._spots[point]) / gap
+            close = np.flatnonzero(distance[point, 1:][around] < 1.35 * gap)
+            first, second = (close[k] for k in np.triu_indices(len(close), 1))
+            ways = np.cross(offsets[first], offsets[second])
+            size = np.linalg.norm(ways, axis=1)
+            ways = ways[size > 0.3] / size[size > 0.3][:, None]
+            flat = np.abs(ways @ offsets.T) < 0.05
+            chosen, covered = [], np.zeros(len(offsets), bool)
+            for index in np.argsort(-flat.sum(1), kind="stable"):
+                if flat[index].sum() < 3 or len(chosen) == 3:
+                    break
+                way = ways[index] * (1 if ways[index] @ toward[point] < 0 else -1)
+                if all(abs(way @ other) < 0.95 for other in chosen):
+                    chosen.append(way)
+                    covered |= flat[index]
+            if len(chosen) == 1:
+                # A plane across a tube also holds a ring of points, but others lie straight behind it.
+                more = self._spots[near[point, 1:][distance[point, 1:] < 2.5 * gap]] - self._spots[point]
+                if (np.abs(more @ chosen[0]) > 0.9 * np.linalg.norm(more, axis=1)).any():
+                    continue
+            if chosen and covered[close].all():
+                total[point] = np.sum(chosen, axis=0)
+                self._planes[point, : len(chosen)] = chosen
         return total
 
     def hugs(self, places):
@@ -354,8 +422,43 @@ class _Surface:
         centers = nodes[cells].mean(1)
         distance, near = self._tree.query(centers)
         has_inner = ~on_outline[cells].all(1)
-        # A cell with a corner inside gets the benefit of the doubt.
-        limit = np.where(has_inner, 0.1 * self._gap[near], 0.0)
-        return np.where(
+        # A cell with a corner inside gets the benefit of the doubt. In a solid, leaving
+        # one out next to a curved surface makes a hollow that a flow would escape into.
+        limit = np.where(has_inner, (0.4 if self._d == 3 else 0.1) * self._gap[near], 0.0)
+        inside = np.where(
             distance > self._gap[near], self._winding(centers) > 0.5, self._height(centers) < limit
         )
+        return inside if self._planes is None else self._spread(nodes, cells, has_inner, inside)
+
+    def _spread(self, nodes, cells, has_inner, inside):
+        """Judge the cells between points of flat faces by going from cell to cell.
+
+        What cannot be reached from the cells inside without passing a flat face of the outline is outside.
+        """
+        away, spot = self._tree.query(nodes)
+        planes = np.where((away < 1e-9 + 1e-6 * self._gap[spot])[:, None, None], self._planes[spot], 0)
+        clear = ~has_inner & (np.abs(planes[cells]).max(axis=(2, 3)) > 0).all(1)
+        if not clear.any():
+            return inside
+        sides = np.concatenate([np.delete(cells, k, axis=1) for k in range(4)])
+        owner = np.tile(np.arange(len(cells)), 4)
+        order = np.lexsort(np.sort(sides, axis=1).T)
+        sides, owner = np.sort(sides, axis=1)[order], owner[order]
+        pair = np.flatnonzero((sides[1:] == sides[:-1]).all(1))
+        one, two, corners = owner[pair], owner[pair + 1], nodes[sides[pair]]
+        way = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+        way /= np.maximum(np.linalg.norm(way, axis=1), 1e-300)[:, None]
+        wall = (np.abs(np.einsum("fcpk,fk->fcp", planes[sides[pair]], way)).max(2) > 0.98).all(1)
+        one, two = one[~wall], two[~wall]
+        between = clear[one] & clear[two]
+        piece = connected_components(
+            coo_matrix((np.ones(between.sum()), (one[between], two[between])), (len(cells),) * 2), directed=False
+        )[1]
+        inner = inside & ~clear
+        entered = np.zeros(len(cells), bool)
+        entered[piece[one[inner[two] & clear[one]]]] = entered[piece[two[inner[one] & clear[two]]]] = True
+        # A cell that pokes through the outline may lead outside. A piece that mostly seemed
+        # to be outside before is left as it was.
+        size = measures(nodes, cells) * clear
+        seemed = np.bincount(piece, size * inside, len(cells)) >= np.bincount(piece, size, len(cells)) / 2
+        return np.where(clear, entered[piece] & (seemed[piece] | inside), inside)

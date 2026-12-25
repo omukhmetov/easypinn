@@ -100,6 +100,77 @@ def refine_faces(faces, numbers):
     return np.array(out)
 
 
+def without_flat_cells(nodes, cells):
+    """The same solid without completely flat tetrahedra.
+
+    A flat cell joins two different cuts of one quadrilateral. Left out, it leaves a
+    slit that a flow escapes through. So both sides get the same cut: a node is added
+    where the two diagonals cross. Returns the nodes, with the added ones last, the cells, and for
+    each added node the corners it lies between.
+    """
+    nodes, added, parents = np.asarray(nodes, float), [], []
+    limit = 1e-6 * np.median(measures(nodes, cells))
+    living = {number: tuple(cell) for number, cell in enumerate(cells.tolist())}
+    around = {}
+    for number, cell in living.items():
+        for node in cell:
+            around.setdefault(node, set()).add(number)
+
+    def place(node):
+        return nodes[node] if node < len(nodes) else added[node - len(nodes)]
+
+    def cut(corners, new):
+        """Every cell that holds all these corners becomes several that meet at the new node."""
+        for number in set.intersection(*(around[corner] for corner in corners)):
+            cell = living.pop(number)
+            for node in cell:
+                around[node].discard(number)
+            for corner in corners:
+                part = tuple(new if node == corner else node for node in cell)
+                if len(set(part)) == 4:
+                    enter(part)
+
+    def enter(cell):
+        number = enter.last = enter.last + 1
+        living[number] = cell
+        for node in cell:
+            around.setdefault(node, set()).add(number)
+        sides = np.array([place(node) for node in cell[1:]]) - place(cell[0])
+        if abs(np.linalg.det(sides)) / 6 <= limit:
+            waiting.append(number)
+
+    enter.last = len(cells)
+    waiting = np.flatnonzero(measures(nodes, cells) <= limit).tolist()
+    for _ in range(20 * len(waiting) + 1):
+        if not waiting:
+            break
+        number = waiting.pop(0)
+        if number not in living:
+            continue
+        cell = living[number]
+        corners = np.array([place(node) for node in cell])
+        middle = corners - corners.mean(0)
+        system = np.vstack([np.ones(4), middle.T / np.abs(middle).max()])
+        relation = np.linalg.svd(system)[2][-1]
+        relation = relation / np.abs(relation).max()
+        one, other = np.flatnonzero(relation > 1e-3), np.flatnonzero(relation < -1e-3)
+        if len(one) > len(other):
+            one, other = other, one
+        if len(one) == 1:  # a corner inside the triangle or on the edge of the others
+            cut([cell[k] for k in other], cell[one[0]])
+        elif len(one) == 2:
+            shares = relation[one] / relation[one].sum()
+            added.append(shares @ corners[one])
+            parents.append([cell[k] for k in one])
+            parents[-1] += [cell[k] for k in other]
+            new = len(nodes) + len(added) - 1
+            cut([cell[k] for k in one], new)
+            cut([cell[k] for k in other], new)
+    kept = np.array(list(living.values()))
+    nodes = np.vstack([nodes, *added]) if added else nodes
+    return nodes, kept[measures(nodes, kept) > limit], parents
+
+
 def _ties(cells, corners, count):
     """Stiffness of completely flat cells.
 
