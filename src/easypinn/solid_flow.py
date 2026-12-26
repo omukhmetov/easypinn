@@ -109,8 +109,8 @@ class _Passes(Part):
     comes back in next to it.
     """
 
-    def __init__(self, compute, shape, held, strength):
-        super().__init__(compute)
+    def __init__(self, compute, shape, held, strength, unit):
+        super().__init__(compute, "passes", strength)
         faces, area = shape.faces[held], mesh.face_sizes(shape.nodes, shape.faces[held])
         corners = shape.nodes[faces]
         nodes, number = np.unique(faces, return_inverse=True)
@@ -124,7 +124,7 @@ class _Passes(Part):
         half = torch.linalg.solve_triangular(half, torch.eye(len(half), dtype=DTYPE), upper=False)
         shares = (_SPOTS * area[:, None, None] / 3).ravel()
         sums = coo_matrix((shares, (np.repeat(number, 3, axis=0).ravel(), np.repeat(np.arange(3 * len(faces)), 3)))).toarray()
-        self._sums = half @ torch.from_numpy(sums) * strength
+        self._sums = half @ torch.from_numpy(sums) * strength / unit
         self._rough = self._sums.float()
 
     def gather(self, piece, numbers):
@@ -366,7 +366,7 @@ class SolidFlow(FlowShape):
                 friction * (du[a][b] + du[b][a]) - inertia * share * u[a] * u[b] - (press * p if a == b else 0) for a, b in _AXES
             ]).unflatten(1, (-1, at_once)).mean(2)
 
-        balance = Balance(forces, cells, np.arange(cells.border), width, strength, ((0, 1, 2), (1, 3, 4), (2, 4, 5)))
+        balance = Balance(forces, "forces", cells, np.arange(cells.border), width, strength, ((0, 1, 2), (1, 3, 4), (2, 4, 5)))
         held, outward, weight = on(self._held)
         wanted = _tensor((_CURVED @ self._edge_values.transpose(1, 0, 2)).reshape(-1, 3).T) / self._speed
 
@@ -376,8 +376,8 @@ class SolidFlow(FlowShape):
         def passes(network, share, piece):
             return ((torch.stack(self._ask(network, held)[0]) - wanted) * outward).sum(0)[None]
 
-        parts = [balance, Part(moves),
-                 _Passes(passes, shape, self._held, _PASSES * outline_weight / width / math.sqrt(area.sum()))]
+        parts = [balance, Part(moves, "outline", outline_weight * _MOVES),
+                 _Passes(passes, shape, self._held, _PASSES * outline_weight, width * math.sqrt(area.sum()))]
         if len(self._open):
             free, normal, count = on(self._open)
 
@@ -388,7 +388,7 @@ class SolidFlow(FlowShape):
                     friction * sum(du[a][b] * normal[b] for b in range(3)) - press * p * normal[a] for a in range(3)
                 ])
 
-            parts.append(Part(leaves))
+            parts.append(Part(leaves, "leaves", outline_weight * _MOVES))
         else:
             parts.append(Part(lambda network, share, piece: press * self._ask(network, spots[:, :1])[2][None]))
         return parts

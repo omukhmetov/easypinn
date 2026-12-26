@@ -393,3 +393,47 @@ def draw_wall(result, name, group, look):
         axes.set_ylim(_limits(axes.dataLim.get_points()[:, 1], look["low"], look["high"]))
     axes.legend(frameon=False, loc="best")
     return figure, [axes]
+
+
+# Each condition keeps its color on every graph.
+_RESIDUAL_COLORS = {
+    "equation": "#257de0", "forces": "#257de0", "outline": "#f47230", "flux": "#00b894", "passes": "#00b894",
+    "sensors": "#f2a600", "leaves": "#f2a600",
+}
+
+
+def draw_convergence(histories, save):
+    """The loss and the residuals of every network at each step, on scales where each line up is ten times more."""
+    import matplotlib.pyplot as plt
+
+    figure, table = plt.subplots(len(histories), 2, figsize=(11, 0.4 + 3.7 * len(histories)), layout="constrained", squeeze=False)
+    for row, (network, history) in zip(table, histories.items()):
+        steps, stages = history.steps, history.stages
+        lines = [[("loss", history.loss, "#46307e")], [
+            (name, values, _RESIDUAL_COLORS[name]) for name, values in history.residuals.items()
+        ]]
+        for axes, kind, title, group in zip(row, ("loss", "residual"), ("convergence_loss", "convergence_residuals"), lines):
+            for name, values, color in group:
+                label = None
+                if kind == "residual":
+                    label = text(f"residual_outline_{network}" if name == "outline" else f"residual_{name}")
+                axes.plot(steps, [value if value > 0 else np.nan for value in values], color=color, linewidth=1.6, label=label)
+            axes.set_yscale("log")
+            axes.set_title(f"{text(f'network_{network}')}\n{text(title)}" if len(histories) > 1 else text(title), fontsize=10, loc="left", pad=20)
+            axes.set_xlabel(text("convergence_step"))
+            axes.set_xlim(steps[0], max(steps[-1], steps[0] + 1))
+            axes.grid(axis="y", color="#e7e7e7", linewidth=0.8)
+            axes.spines[["top", "right"]].set_visible(False)
+            if kind in history.targets:
+                axes.axhline(history.targets[kind], color="#666666", linewidth=1, linestyle="--")
+                axes.annotate(text("target"), (0, history.targets[kind]), xycoords=("axes fraction", "data"), xytext=(3, 3),
+                              textcoords="offset points", fontsize=8.5, color="#666666")
+            # Where one stage of the training ends and the next one begins.
+            starts = [i for i in range(len(stages)) if i == 0 or stages[i] != stages[i - 1]]
+            for number, start in enumerate(starts):
+                if number:
+                    axes.axvline(steps[start], color="#c2c2c2", linewidth=0.9, zorder=0)
+                axes.annotate(text(f"stage_{stages[start]}"), (steps[start], 1), xycoords=("data", "axes fraction"), xytext=(2, 4),
+                              textcoords="offset points", fontsize=8.5, color="#666666")
+        row[1].legend(frameon=False, fontsize=9)
+    return _show(figure, save)

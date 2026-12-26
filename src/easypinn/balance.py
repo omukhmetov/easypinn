@@ -29,13 +29,14 @@ class Part:
     column for each place; it asks the network once. pieces: into how many tables it is cut.
     together: how many places in a row are summed up. gather(piece, numbers) turns the
     numbers of a table, one below the other, into misses, and weigh changes them so
-    that the sum of their squares counts.
+    that the sum of their squares counts. name: what the condition is called in the
+    history of the training; strength: by how much weigh has made the misses larger.
     """
 
     pieces, together = 1, 1
 
-    def __init__(self, compute):
-        self.compute = compute
+    def __init__(self, compute, name=None, strength=1.0):
+        self.compute, self.name, self.strength = compute, name, strength
 
     def gather(self, piece, numbers):
         return numbers
@@ -53,8 +54,8 @@ class Part:
 class Alike(Part):
     """Numbers that must all be the same within each chain; what they are is not known."""
 
-    def __init__(self, compute, chain):
-        super().__init__(compute)
+    def __init__(self, compute, chain, *known):
+        super().__init__(compute, *known)
         self._chain = torch.from_numpy(chain)
         self._count = torch.bincount(self._chain)[:, None]
 
@@ -93,8 +94,8 @@ class Balance(Part):
     how fast it spreads by itself. A miss that is soon carried away counts less.
     """
 
-    def __init__(self, compute, cells, held, unit, strength, link, sources=False, load=None, carried=None):
-        super().__init__(compute)
+    def __init__(self, compute, name, cells, held, unit, strength, link, sources=False, load=None, carried=None):
+        super().__init__(compute, name, strength)
         self.together, axes = cells.at_once, cells.nodes.shape[1]
         nodes, size = cells.nodes, cells.size
         free = np.setdiff1d(np.unique(cells.cells), held)

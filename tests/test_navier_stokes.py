@@ -134,7 +134,7 @@ def test_copies_of_the_weights_give_the_same_answer():
         return torch.stack([d[4, :, 0] * h[:, 1], d[3, :, 0]])
 
     part = Part(rows)
-    miss, push, square = _slopes(network, [part], 1.0)
+    (miss,), push, square = _slopes(network, [part], 1.0)
     parameters = list(network.parameters())
     now = part.misses(network, 1.0)
     assert miss == pytest.approx(float((now @ now).detach()))
@@ -177,7 +177,7 @@ def test_balance_of_forces_is_zero_for_an_exact_flow(channel):
 
     sizes = []
     for right in (1.0, 1.1):
-        balance = Balance(forces(right), cells, np.arange(cells.border), 1.0, 1.0, ((0, 1), (1, 2)))
+        balance = Balance(forces(right), "forces", cells, np.arange(cells.border), 1.0, 1.0, ((0, 1), (1, 2)))
         sizes.append(float(balance.misses(None, 1.0).norm()))
     assert sizes[0] < 1e-9 and sizes[1] > 0.01
 

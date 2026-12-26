@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "easypinn"
-version = "0.11.0.dev0"
+version = "0.12.0.dev0"
 description = "Heat transfer and fluid flow with neural networks (PINNs) in a few lines of Python"
 readme = "README.md"
 license = "MIT"

@@ -145,9 +145,9 @@ class _HeatInFlow(PoissonShape):
             enters = flux * width**2 / self._scale * mesh.face_sizes(shape.nodes, faces) / axes
             np.add.at(load, cells.numbers[faces], -enters[:, None])
         held = cells.numbers[np.fromiter(self._fixed, int)]
-        balance = Balance(heat, cells, held[held >= 0], width, _HEAT_BALANCE, (tuple(range(axes + 1)),), True, load,
+        balance = Balance(heat, "equation", cells, held[held >= 0], width, _HEAT_BALANCE, (tuple(range(axes + 1)),), True, load,
                           torch.stack(drift).unflatten(1, (-1, at_once)).mean(2).numpy())
-        return [balance, Part(given)]
+        return [balance, Part(given, "outline", outline_weight)]
 
     def _reference_drift(self, nodes):
         return self._reference_velocity[: len(nodes)] * self.density * self.heat_capacity / self.conductivity
@@ -171,6 +171,7 @@ class FlowShape(PointsInside, Problem):
 
     _hints = ("hint_slower",)
     _result_type = FlowResult
+    _networks = ("flow", "temperature")
     _quality = FLOW_QUALITY
     # Half of the points go where the file has many: near thin and round bodies.
     _follow = 0.5
@@ -290,9 +291,10 @@ class FlowShape(PointsInside, Problem):
             errors["temperature"] = warm.error
             self._reference_doubt = max(self._reference_doubt, problem._reference_doubt)
         result = FlowResult(self, flow, warm, errors)
+        result.history = {"flow": network.history} | (warm.history if warm else {})
         if not quiet:
             print(result.message())
-            for note in self._notes():
+            for note in self._notes() + result.stops():
                 print(note)
         return result
 
@@ -542,7 +544,7 @@ class FlowShape(PointsInside, Problem):
             _, s = ask(network, held)
             return outline_weight * (torch.stack([s[1], -s[0]]) - wanted) / math.sqrt(wanted.shape[1])
 
-        balance = Balance(forces, cells, np.arange(cells.border), width, strength, ((0, 1), (1, 2)))
+        balance = Balance(forces, "forces", cells, np.arange(cells.border), width, strength, ((0, 1), (1, 2)))
         chain, passed = self._passed()
 
         def passes(network, share, piece):
@@ -550,7 +552,7 @@ class FlowShape(PointsInside, Problem):
             now, _ = ask(network, held)
             return _PASSES * outline_weight * (now[:, 0] - passed)[None] / math.sqrt(len(passed))
 
-        parts = [balance, Part(moves), Alike(passes, chain)]
+        parts = [balance, Part(moves, "outline", outline_weight), Alike(passes, chain, "passes", _PASSES * outline_weight)]
         if len(self._open):
             free = self._to_unit(*_tensor(places[self._open].reshape(-1, 2).T))
             normal = _tensor(np.repeat(shape.normals[self._open], len(_ON_EDGE), axis=0).T)
@@ -561,7 +563,7 @@ class FlowShape(PointsInside, Problem):
                 drag = torch.stack([s[3] * normal[0] + s[4] * normal[1], -s[2] * normal[0] - s[3] * normal[1]])
                 return outline_weight * (friction * drag - press * now[:, 1] * normal) / math.sqrt(normal.numel())
 
-            parts.append(Part(leaves))
+            parts.append(Part(leaves, "leaves", outline_weight))
         else:
             parts.append(Part(lambda network, share, piece: press * ask(network, spots[:, :1])[0][:, 1][None]))
         return parts

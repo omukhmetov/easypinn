@@ -22,6 +22,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from .flow import FlowShape, _HeatInFlow, read_flow_conditions
 from .geometry import Geometry
+from .history import write_histories
 from .messages import EasyPinnError, fail, set_language, text
 from .placing import Placing
 from .result import COLORS
@@ -62,17 +63,19 @@ class _Job:
         self.state, self.message = "running", ""
         self.network, self.networks, self.share = 1, networks, 0.0
         self.result, self.seconds = None, 0.0
+        self.histories, self.totals = [], []  # of each network, see history.py, and how many steps it may take
         self.stop = threading.Event()
         self._problem, self._options, self._begun = problem, options, time.monotonic()
         threading.Thread(target=self._run, daemon=True).start()
 
-    def _watch(self, done, total):
+    def _watch(self, done, total, history):
         if self.stop.is_set():
             raise _Stopped
-        share = done / total
-        if share < self.share - 0.5:  # counting started again: the next network
-            self.network += 1
-        self.share = share
+        if not self.histories or history is not self.histories[-1]:
+            self.totals.append(total)
+            self.histories.append(history)
+            self.network = len(self.histories)
+        self.share = done / total
 
     def _run(self):
         try:
@@ -87,13 +90,26 @@ class _Job:
         except Exception as error:  # the page must learn about it, whatever it is
             self.state, self.message = "failed", text("page_failed", reason=f"{type(error).__name__}: {error}")
 
-    def report(self):
-        out = {"state": self.state, "message": self.message, "network": self.network,
-               "networks": self.networks, "share": self.share}
-        if self.state == "done":
+    def named_histories(self):
+        return {name: history for name, history in zip(self._problem._networks, self.histories) if history.rows}
+
+    def report(self, since=0):
+        """How things stand. since: how many steps the page knows already; it gets only the later ones."""
+        state = self.state  # first, so that no step is missing when it is no longer running
+        rows = [(number, *row) for number, history in enumerate(list(self.histories)) for row in history.rows[:]]
+        out = {"state": state, "message": self.message, "network": self.network,
+               "networks": self.networks, "share": self.share,
+               "training": [{"name": name, "steps": total, "targets": history.targets, "reached": history.reached}
+                            for name, total, history in zip(self._problem._networks, self.totals, self.histories)],
+               "curves": [[number, step, stage, _brief(loss), {name: _brief(value) for name, value in residuals.items()}]
+                          for number, step, stage, loss, residuals in rows[since:]]}
+        if state != "running":
+            for part, history in zip(out["training"], self.histories):
+                part |= {"fell": history.fell and _plain(history.fell), "falling": history.still_falling}
+        if state == "done":
             result = self.result
             out |= {"status": result.status, "error": _plain(result.error), "seconds": self.seconds,
-                    "notes": self._problem._notes(),
+                    "notes": self._problem._notes() + result.stops(),
                     "errors": {name: _plain(error) for name, error in getattr(result, "errors", {}).items()}}
             if getattr(result, "found", None) is not None:
                 out["found"] = {"name": result.problem.unknown_words(),
@@ -104,6 +120,10 @@ class _Job:
 
 def _plain(value):
     return value if math.isfinite(value) else None
+
+
+def _brief(value):
+    return float(f"{value:.4g}") if math.isfinite(value) else None
 
 
 class Workshop:
@@ -248,8 +268,8 @@ class Workshop:
             fail("page_lost")
         return self._job
 
-    def report(self, key):
-        return self._find(key).report()
+    def report(self, key, since=0):
+        return self._find(key).report(since)
 
     def stop(self, key):
         self._find(key).stop.set()
@@ -299,6 +319,27 @@ class Workshop:
             for end in ("start", "end"):
                 options[end] = [_number(f"{end} {axis}", given.get(f"{end}_{axis}", "")) for axis in axes]
         return self._picture(lambda save: result.plot(save=save, units=True, points=bool(given.get("points")), **options))
+
+    def draw_training(self, key):
+        """How the loss and the residuals went down, also for a calculation that was stopped."""
+        from .drawing import draw_convergence
+
+        histories = self._trained(key)
+        return self._picture(lambda save: draw_convergence(histories, save))
+
+    def training_file(self, key):
+        file = self._folder / f"{secrets.token_hex(8)}.csv"
+        write_histories(self._trained(key), file)
+        try:
+            return file.read_bytes()
+        finally:
+            file.unlink()
+
+    def _trained(self, key):
+        histories = self._find(key).named_histories()
+        if not histories:
+            fail("page_lost")
+        return histories
 
     def solid(self, key, given):
         """A solid shape with its answer, for the page to draw and turn."""
@@ -350,7 +391,14 @@ def _settings(given):
     """Network settings typed on the page; empty fields keep the usual values."""
     out = {}
     for name, value in given.items():
-        if not str(value).strip():
+        if not str(value).strip() or name == "stop_value":
+            continue
+        if name == "stop":  # steps, loss or residual
+            if value not in ("steps", "loss", "residual"):
+                fail("page_lost")
+            out |= {"stop_loss": None, "stop_residual": None}
+            if value != "steps":
+                out[f"stop_{value}"] = _number(f"stop_{value}", given.get("stop_value", ""))
             continue
         if name == "activation":
             out[name] = value
@@ -444,7 +492,11 @@ class _Handler(BaseHTTPRequestHandler):
             elif address.path == "/solid":
                 self._send(workshop.solid(given.get("job"), given))
             elif address.path == "/report":
-                self._send(workshop.report(given.get("job")))
+                self._send(workshop.report(given.get("job"), int(given["since"]) if given.get("since", "").isdecimal() else 0))
+            elif address.path == "/convergence.png":
+                self._send(workshop.draw_training(given.get("job")), "image/png")
+            elif address.path == "/convergence.csv":
+                self._send(workshop.training_file(given.get("job")), "text/csv", name="convergence.csv")
             elif address.path == "/answer.csv":
                 self._send(workshop.answer_file(given.get("job")), "text/csv", name="answer.csv")
             elif address.path == "/example" and given.get("task") in _TASKS:

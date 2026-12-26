@@ -3,6 +3,7 @@
 import numpy as np
 import torch
 
+from .history import target_words, write_histories
 from .inputs import DTYPE, number
 from .messages import fail, text
 
@@ -29,7 +30,12 @@ def percent(error):
 
 
 class Result:
-    """Base class. `error` is a fraction (0.01 = 1%), `status` a word."""
+    """Base class. `error` is a fraction (0.01 = 1%), `status` a word.
+
+    `history` tells how the training of each network went, see plot_convergence().
+    """
+
+    history = {}
 
     def __init__(self, problem, function, error):
         self.problem = problem
@@ -51,6 +57,32 @@ class Result:
         with torch.no_grad():
             out = self._function(*(torch.tensor(part.ravel(), dtype=DTYPE) for part in place))
         return out.numpy().reshape(place[0].shape)
+
+    def plot_convergence(self, save=None):
+        """Draw how the loss and the residuals went down during the training.
+
+        save="file.png" writes the picture to a file. The numbers themselves are in
+        history, see history.py: result.history["temperature"].loss.
+        """
+        from .drawing import draw_convergence
+
+        return draw_convergence(self.history, save)
+
+    def save_convergence(self, file):
+        """Write the loss and the residuals of every step to a CSV file."""
+        write_histories(self.history, file)
+
+    def stops(self):
+        """What ended the training of each network, in words, if the user asked for more than a number of steps."""
+        words = []
+        for network, history in self.history.items():
+            if history.targets:
+                step, _, loss, _ = history.rows[-1]
+                words.append(text(
+                    "stop_reached" if history.reached else "stop_missed", network=text(f"network_{network}"), step=step,
+                    targets=target_words(history.targets), loss=f"{loss:.2g}", residual=f"{history.worst_residual:.2g}",
+                ))
+        return words
 
     def _finish(self, figure, axes, save):
         import matplotlib.pyplot as plt

@@ -11,7 +11,7 @@ Heat transfer and fluid flow computed with neural networks (PINNs): on a page wi
 
 You can choose the conditions right on the page, so the file `conditions.csv` is optional. The button "Open a ready example" fills in everything.
 The steps are on the left: task, shape, conditions, properties. A finished step has a check mark and a short summary under its name.
-You can leave the sensors, the points inside the shape and the neural network alone. The picture is on the right: the shape, the training points or the result,
+You can leave the sensors, the points inside the shape and the neural network alone. The picture is on the right: the shape, the training points, the result or the course of the training,
 with an error scale under the result: green up to 1%, yellow up to 5%, then red.
 Everything is computed on your computer, and your files are not sent anywhere.
 
@@ -21,6 +21,9 @@ on the pictures and on the scales. If your shape is drawn in millimeters, divide
 After the calculation you can change how the result is shown without computing it again: a smooth map, colored bands, contour lines with numbers,
 arrows, streamlines, a graph along a line or a wall. A 3D shape can be turned with the mouse, and its cut can be moved.
 Under "Colors and scale" you choose the colors (there is a rainbow, as in Ansys), the limits of the scale, and whether the mesh is shown.
+
+While the calculation runs, the tab "Convergence" shows live how the loss and the residuals go down. It stays there afterwards,
+also if you press "Stop"; see [How the training went](#how-the-training-went).
 
 If the library is already installed, the command `python -m easypinn` opens the page.
 
@@ -207,6 +210,26 @@ result.plot(view="wall", group="pipe", what="pressure")                 # a grap
 Arrows, streamlines and the graph along a wall exist only for flat shapes. The heat flux and the vorticity come from
 derivatives of the answer and are not compared with the reference calculation; the picture itself says so.
 
+## How the training went
+
+```python
+result.plot_convergence()                       # the graph; save="convergence.png" writes it to a file
+result.save_convergence("convergence.csv")      # the numbers of every step
+result.history["temperature"].loss              # the same in Python; for a flow also result.history["flow"]
+```
+
+The graph works for every kind of problem and is the same as the tab "Convergence" on the page. For each network it has two parts:
+
+- **Loss** is the one number that the training makes smaller: all misses together, squared, each with its weight.
+- **Residuals** tell how far each condition by itself still is from being met: the balance of heat or of forces, the temperature or speed on
+  the outline, the heat flux, the sensors, the fluid through the outline, the outlet. They are compared with the usual size of the numbers in
+  the problem and have no units. For the rod and the plate the conditions on the edges hold exactly, so only the balance of heat is left.
+
+The scale is logarithmic. Vertical lines show where one stage of the training ends and the next begins. For a flow, small jumps up
+are normal: every 5 steps the network gets new points, and during the "gentle start" the movement of the fluid is switched on little by little.
+
+A small loss does not prove that the answer is right. That is what the comparison with the reference calculation is for.
+
 ## Points inside the shape
 
 The neural network learns to satisfy the equation at the training points. You can change their number and placement on the page
@@ -296,6 +319,20 @@ given directly in `solve()` apply only to the network for the flow. A Newton ste
 neurons it takes about ten times longer.
 
 If the answer is not accurate, first raise `lbfgs_steps`, or `newton_steps` and `points` for a flow.
+
+### When the training stops
+
+Usually it stops after the given number of steps. It can also stop as soon as the loss or the residuals are small enough:
+
+```python
+problem.solve(stop_loss=0.001)                          # when the loss falls to 0.001
+problem.solve(stop_residual=0.01, newton_steps=300)     # when all residuals fall to 0.01, but after 300 steps at most
+```
+
+The numbers of steps stay the upper limit, so a target that cannot be reached does not run forever. The result says which of the two
+ended the training. These are the numbers of the convergence graph; look there after a first calculation to see what can be reached,
+because it differs from problem to problem. With both targets given, both must be reached. For a flow they apply to both networks, and
+`heat={"stop_loss": ...}` changes the second one. On the page this is the first setting under "Neural network".
 
 `seed=1` trains again from a different start. `easypinn.set_language("ru")` turns on messages in Russian.
 

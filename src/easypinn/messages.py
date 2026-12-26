@@ -446,6 +446,36 @@ _TEXTS = {
         "en": 'Group "{group}" has no edge of the outline of its own.',
         "ru": 'У группы "{group}" нет своего участка границы.',
     },
+    "convergence_loss": {"en": "Loss: what the training makes smaller", "ru": "Loss: то, что уменьшает обучение"},
+    "convergence_residuals": {"en": "Residuals: how far each condition still is from being met", "ru": "Residual (невязка): насколько ещё не выполнено каждое условие"},
+    "convergence_step": {"en": "training step", "ru": "шаг обучения"},
+    "network_flow": {"en": "Network for the flow", "ru": "Нейросеть для течения"},
+    "network_temperature": {"en": "Network for the temperature", "ru": "Нейросеть для температуры"},
+    "residual_equation": {"en": "balance of heat", "ru": "баланс тепла"},
+    "residual_forces": {"en": "balance of forces", "ru": "баланс сил"},
+    "residual_outline_flow": {"en": "speed on the outline", "ru": "скорость на границе"},
+    "residual_outline_temperature": {"en": "temperature on the outline", "ru": "температура на границе"},
+    "residual_flux": {"en": "heat flux on the outline", "ru": "поток тепла на границе"},
+    "residual_sensors": {"en": "sensors", "ru": "датчики"},
+    "residual_passes": {"en": "fluid through the outline", "ru": "расход через границу"},
+    "residual_leaves": {"en": "outlet", "ru": "выход"},
+    "stage_adam": {"en": "Adam", "ru": "Adam"},
+    "stage_lbfgs": {"en": "L-BFGS", "ru": "L-BFGS"},
+    "stage_polish": {"en": "L-BFGS, final", "ru": "L-BFGS, доводка"},
+    "stage_start": {"en": "Newton, gentle start", "ru": "Ньютон, плавный старт"},
+    "stage_newton": {"en": "Newton", "ru": "Ньютон"},
+    "target": {"en": "target", "ru": "цель"},
+    "until": {"en": "{steps}, or until {targets}", "ru": "{steps} или до {targets}"},
+    "stop_reached": {
+        "en": "{network}: training stopped at step {step}, when {targets} was reached.",
+        "ru": "{network}: обучение остановлено на шаге {step}, цель {targets} достигнута.",
+    },
+    "stop_missed": {
+        "en": "{network}: training used all its steps and did not reach {targets}. It ended with loss {loss} "
+        "and the largest residual {residual}. Allow more steps or ask for a larger value.",
+        "ru": "{network}: обучение прошло все шаги и не дошло до цели {targets}. В конце loss {loss}, "
+        "наибольший residual {residual}. Разрешите больше шагов или задайте значение побольше.",
+    },
     "not_accurate_title": {"en": "NOT ACCURATE", "ru": "НЕТОЧНЫЙ РЕЗУЛЬТАТ"},
 }
 

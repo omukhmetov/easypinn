@@ -111,6 +111,14 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; overf
 #picture { flex: 1; min-height: 0; width: 100%; object-fit: contain; }
 #turning { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 #model { flex: 1; min-height: 0; width: 100%; background: #fff; touch-action: none; cursor: grab; } #model:active { cursor: grabbing; }
+#stopping, #heat_stopping { margin-bottom: 12px; } #stopping > .wide, #heat_stopping > .wide { grid-column: 1 / -1; } #stopping .note { margin: 0; }
+#curves { display: grid; gap: 14px; } #curves h3 { margin: 0 0 4px; font: 600 17px/1.3 var(--head); }
+.graphs { display: grid; grid-template-columns: 1fr 1fr; gap: 0 36px; } .graphs > div { min-width: 0; display: grid; grid-template-rows: subgrid; grid-row: span 3; align-content: start; }
+.graphs b { font-weight: 600; } .graphs .head { display: flex; flex-wrap: wrap; gap: 0 10px; align-items: baseline; font-size: 14.5px; }
+.graphs svg { display: block; width: 100%; font: 12.5px "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; fill: var(--soft); }
+.legend { display: flex; flex-wrap: wrap; gap: 2px 18px; font-size: 14px; min-height: 21px; } .legend i { display: inline-block; width: 18px; height: 3px; border-radius: 2px; vertical-align: 4px; margin-right: 6px; }
+.legend b { font-variant-numeric: tabular-nums; display: inline-block; min-width: 58px; }
+#curves .words p { max-width: 84ch; margin: 0 0 4px; font-size: 14.5px; }
 #empty { flex: 1; display: grid; place-content: center; justify-items: center; text-align: center; border: 2px dashed #b9b3cc; border-radius: 12px; margin: 16px 0 24px; padding: 24px; }
 #empty strong { font: 600 25px/1.25 var(--head); margin-bottom: 8px; } #empty p { max-width: 440px; color: var(--soft); } #empty .row { justify-content: center; margin-top: 10px; }
 .over #empty, body.over #stage { background: #f1eff8; }
@@ -140,7 +148,7 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; overf
   body { display: block; height: auto; } form { border: 0; } #steps { overflow: visible; }
   #bottom { position: sticky; bottom: 0; z-index: 6; } main { overflow: visible; } #stage { min-height: 300px; } #model { height: 340px; flex: none; }
   #bar, #view, #stage, #outcome, #working { padding-left: 16px; padding-right: 16px; } #looks > div { right: auto; left: 0; max-width: calc(100vw - 32px); }
-  #picture { flex: none; }
+  #picture { flex: none; } .graphs { grid-template-columns: 1fr; } .graphs > div + div { margin-top: 14px; }
 }
 @media (prefers-reduced-motion: reduce) { .bar div { transition: none; } }
 </style>
@@ -219,8 +227,9 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; overf
       <div class="inside">
         <p class="note" data-t="more_note"></p>
         <h3 id="network_title"></h3>
+        <div class="fields" id="stopping"></div>
         <div class="fields" id="network"></div>
-        <div id="second"><h3 data-t="second_network"></h3><p class="note" data-t="second_note"></p><div class="fields" id="heat_network"></div></div>
+        <div id="second"><h3 data-t="second_network"></h3><p class="note" data-t="second_note"></p><div class="fields" id="heat_stopping"></div><div class="fields" id="heat_network"></div></div>
       </div>
     </details>
   </div>
@@ -256,6 +265,7 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; overf
     <div id="empty"><strong data-t="empty"></strong><p data-t="empty_note"></p><div class="row"><button type="button" id="empty_load" data-t="load_points"></button><button type="button" id="empty_example" data-t="example"></button></div></div>
     <div id="turning" hidden><canvas id="model" tabindex="0" role="img"></canvas><p class="note" data-t="turn_note"></p></div>
     <img id="picture" alt="" hidden>
+    <div id="curves" hidden></div>
   </div>
   <p class="problem" id="result_problem" role="alert"></p>
   <div id="outcome" hidden>
@@ -288,6 +298,15 @@ const WORDS = {
     wall: "стенка", speed: "втекает, скорость", outlet: "вытекает", velocity_x: "стенка движется по x", velocity_y: "стенка движется по y", velocity_z: "стенка движется по z", choose: "выберите",
     next: "Дальше", optional: "По желанию", empty_note: "Можно перетащить файл прямо сюда. Готовый пример заполнит всё сам, останется нажать «Рассчитать».",
     m_shape: "Форма", m_points: "Точки обучения", m_result: "Результат", s_groups: (n, left) => left ? `осталось выбрать: ${left}` : `групп: ${n}`, s_empty: n => `осталось заполнить: ${n}`, s_changed: n => n ? `изменено настроек: ${n}` : "обычные настройки", s_none: "не заданы",
+    m_convergence: "Сходимость", c_loss: "Loss", c_loss_note: "одно число, которое уменьшает обучение", c_residuals: "Residual (невязка)", c_residuals_note: "насколько ещё не выполнено каждое условие", c_step: "шаг", c_target: "цель",
+    n_flow: "Нейросеть для течения", n_temperature: "Нейросеть для температуры", c_waits: "Начнётся после первой сети",
+    r_equation: "баланс тепла", r_forces: "баланс сил", r_outline_flow: "скорость на границе", r_outline_temperature: "температура на границе", r_flux: "поток тепла на границе", r_sensors: "датчики", r_passes: "расход через границу", r_leaves: "выход",
+    g_adam: "Adam", g_lbfgs: "L-BFGS", g_polish: "L-BFGS, доводка", g_start: "Ньютон, плавный старт", g_newton: "Ньютон",
+    c_how: "Чем ниже линии, тем лучше. Шкала логарифмическая: соседние деления различаются в 10 раз или больше.", c_jumps: "Небольшие скачки вверх нормальны: каждые 5 шагов сеть получает новые точки, а при плавном старте движение жидкости включается постепенно.",
+    c_fell: (n, f) => `Loss уменьшился в ${n} раз${f ? " и к концу ещё заметно падал: больше шагов может дать ответ точнее." : " и к концу менялся мало: больше шагов вряд ли много добавят."}`, c_only: "Верен ли ответ, показывает не этот график, а сравнение с контрольным расчётом на вкладке «Результат».",
+    save_graph: "Скачать график", save_numbers: "Скачать числа в CSV",
+    stop_when: "Когда остановить обучение", stop_steps: "после всех шагов", stop_loss: "когда loss опустится до", stop_residual: "когда все residual опустятся до", stop_value: "Значение", stop_as_first: "как у первой сети",
+    stop_note: "Число шагов ниже остаётся верхним пределом. Какое значение достижимо, видно на графике «Сходимость» после первого расчёта.", need_stop: "Введите, до какого значения вести обучение: число больше нуля, например 0,001.",
     inside_points: "Точки внутри формы", points_note: "В этих точках нейросеть учится выполнять уравнение. Они не из points.csv: тот файл задаёт саму форму и контрольный расчёт.",
     points_count: "Сколько точек", l_auto: "Автоматически", l_even: "Равномерно", l_grid: "Ровной сеткой", l_walls: "Гуще у стенок", near: "У какой стенки", near_all: "у всех", zone: "Гуще в выбранной зоне", zone_share: "Доля точек в зоне, %",
     points_advice: "Больше точек: обычно точнее, но дольше. Своя расстановка бывает и хуже обычной, поэтому смотрите на шкалу ошибки после расчёта.", zone_short: "зона", grid_flow: "Для тонкого тела сетка хуже: в нашей проверке у крыла ошибка давления выросла с 4,8% до 6,8%. В канале с трубой сетка справилась хорошо.", try_auto: "Точки расставлены по-своему: сравните с расстановкой «Автоматически», обычно она надёжнее.", need_zone: "Укажите границы зоны числами, меньшее слева.",
@@ -340,6 +359,15 @@ const WORDS = {
     wall: "wall", speed: "flows in, speed", outlet: "flows out", velocity_x: "wall moves along x", velocity_y: "wall moves along y", velocity_z: "wall moves along z", choose: "choose",
     next: "Next", optional: "If you like", empty_note: "You can drop the file right here. A ready example fills in everything: just press Calculate.",
     m_shape: "Shape", m_points: "Training points", m_result: "Result", s_groups: (n, left) => left ? `left to choose: ${left}` : `groups: ${n}`, s_empty: n => `left to fill in: ${n}`, s_changed: n => n ? `settings changed: ${n}` : "usual settings", s_none: "none",
+    m_convergence: "Convergence", c_loss: "Loss", c_loss_note: "the one number that training makes smaller", c_residuals: "Residuals", c_residuals_note: "how far each condition still is from being met", c_step: "step", c_target: "target",
+    n_flow: "Network for the flow", n_temperature: "Network for the temperature", c_waits: "Starts after the first network",
+    r_equation: "balance of heat", r_forces: "balance of forces", r_outline_flow: "speed on the outline", r_outline_temperature: "temperature on the outline", r_flux: "heat flux on the outline", r_sensors: "sensors", r_passes: "fluid through the outline", r_leaves: "outlet",
+    g_adam: "Adam", g_lbfgs: "L-BFGS", g_polish: "L-BFGS, final", g_start: "Newton, gentle start", g_newton: "Newton",
+    c_how: "The lower the lines, the better. The scale is logarithmic: neighboring marks differ 10 times or more.", c_jumps: "Small jumps up are normal: every 5 steps the network gets new points, and during the gentle start the movement of the fluid is switched on little by little.",
+    c_fell: (n, f) => `The loss became ${n} times smaller${f ? " and was still falling noticeably at the end: more steps may give a better answer." : " and changed little at the end: more steps will probably not add much."}`, c_only: "Whether the answer is right is told not by this graph but by the comparison with the reference calculation on the Result tab.",
+    save_graph: "Download the graph", save_numbers: "Download the numbers as CSV",
+    stop_when: "When to stop the training", stop_steps: "after all steps", stop_loss: "when the loss falls to", stop_residual: "when all residuals fall to", stop_value: "Value", stop_as_first: "as for the first network",
+    stop_note: "The number of steps below stays the upper limit. The Convergence graph shows after a first calculation which value can be reached.", need_stop: "Enter the value to train down to: a number above zero, such as 0.001.",
     inside_points: "Points inside the shape", points_note: "At these points the network learns to satisfy the equation. They are not from points.csv: that file gives the shape itself and the reference calculation.",
     points_count: "How many points", l_auto: "Automatic", l_even: "Evenly", l_grid: "In a grid", l_walls: "Denser at walls", near: "At which wall", near_all: "all of them", zone: "Denser in a zone", zone_share: "Share of points in the zone, %",
     points_advice: "More points are usually more accurate but slower. Your own placement can also be worse than the usual one, so look at the error scale after the calculation.", zone_short: "zone", grid_flow: "A grid is worse for a thin body: in our check the error of the pressure around a wing grew from 4.8% to 6.8%. In a channel with a pipe the grid did well.", try_auto: "You placed the points your own way: compare with the automatic placement, which is usually safer.", need_zone: "Give the limits of the zone as numbers, the smaller one first.",
@@ -389,8 +417,8 @@ const shown = () => task == "flow" ? ["layers", "neurons", "newton_steps", ...NE
 const MOTION = () => ["wall", "speed", "outlet", ...shape.axes.map(axis => "velocity_" + axis)], HEAT = ["temperature", "flux", "insulated"];
 const SILENT = ["wall", "outlet", "insulated", "in_file", ""];
 let language = (localStorage.getItem("easypinn-language") || (navigator.language.startsWith("ru") ? "ru" : "en"));
-let task = "solid", shape = null, sensors = null, job = null, answered = null, asked = null, picture = 0;
-let mode = "shape";  // what the large picture shows: shape, points or result
+let task = "solid", shape = null, sensors = null, job = null, curves = null, answered = null, asked = null, picture = 0;
+let mode = "shape";  // what the large picture shows: shape, points, result or convergence
 const placing = { layout: "auto", near: "", zone: null, share: "" };
 const typed = {}, chosen = {}, net = {}, heatNet = {};  // what the user entered, kept when the page is redrawn
 const T = (key, ...values) => { const word = WORDS[language][key]; return typeof word == "function" ? word(...values) : word; };
@@ -423,14 +451,16 @@ function drawWords() {
 }
 // The large picture.
 function show(next = mode) {
-  mode = next == "result" && !answered ? "shape" : next;
+  mode = (next == "result" && !answered) || (next == "convergence" && !curves) ? "shape" : next;
   const running = !$("working").hidden, result = mode == "result";
   $("bar").hidden = !shape;
-  $("tabs").replaceChildren(...["shape", "points", ...(answered ? ["result"] : [])].map(name =>
+  $("tabs").replaceChildren(...["shape", "points", ...(answered ? ["result"] : []), ...(curves ? ["convergence"] : [])].map(name =>
     el("button", { type: "button", textContent: T("m_" + name), ariaPressed: String(name == mode), onclick: () => show(name) })));
   $("view").hidden = $("outcome").hidden = !result || running;
   if (!result) $("turning").hidden = true;
+  $("curves").hidden = mode != "convergence";
   if (!shape) return;
+  if (mode == "convergence") { picture++; $("picture").hidden = $("empty").hidden = true; drawCurves(); }
   if (mode == "shape") setPicture("/shape.png", { shape: shape.shape }, T("p_shape"));
   if (mode == "points") setPicture("/places.png", { shape: shape.shape, task, quality: $("quality").value, count: net.points || "", seed: net.seed || "", placing: JSON.stringify(placed()) }, T("p_points"));
   if (result) showResult();
@@ -493,7 +523,7 @@ function drawSummaries() {
   say("measured", sensors ? T("sensor_words", sensors) : T("s_none"), sensors ? "set" : false);
   const own = placing.layout != "auto" || placing.zone || net.points?.trim();
   say("s_points", `${T("l_" + placing.layout)}, ${net.points?.trim() || $("count").placeholder}${placing.zone ? ", " + T("zone_short") : ""}`, own ? "set" : false);
-  const changed = [...$("network").querySelectorAll("input, select"), ...($("second").hidden ? [] : $("heat_network").querySelectorAll("input, select"))].filter(box => box.value.trim()).length;
+  const changed = [net, ...($("second").hidden ? [] : [heatNet])].filter(store => store.stop).length + [...$("network").querySelectorAll("input, select"), ...($("second").hidden ? [] : $("heat_network").querySelectorAll("input, select"))].filter(box => box.value.trim()).length;
   say("more", T("s_changed", changed), changed ? "set" : false);
 }
 function openStep(name) { $(name).open = true; }
@@ -536,6 +566,7 @@ function drawNetwork() {
     return el("label", {}, words, el("input", { type: "text", inputMode: "decimal", placeholder: before, value: store[name] || "", oninput() { store[name] = this.value; touched(); } }));
   }));
   fill($("network"), net, task, [...shown(), ...(sensors && task != "flow" ? ["sensor_weight"] : []), "seed"], usualFor(task == "flow" ? "flow_" : ""));
+  drawStopping($("stopping"), net, "stop_steps"); drawStopping($("heat_stopping"), heatNet, "stop_as_first");
   const warm = usualFor("heat_");
   fill($("heat_network"), heatNet, "heat", HEAT_NETWORK, warm);
   // What is typed for the first network is the usual value for the second one.
@@ -546,6 +577,15 @@ function drawNetwork() {
   const list = $("heat_network").querySelector("select");
   const inheritAll = () => { inherit(); list.options[0].textContent = `${T("as_usual")} (${net.activation || warm.activation})`; };
   $("network").oninput = inheritAll; $("network").onchange = inheritAll; inheritAll();
+}
+function drawStopping(place, store, usual) {
+  const again = () => { drawStopping(place, store, usual); touched(); drawSummaries(); }, first = usual == "stop_steps";
+  const choices = [["", T(usual)], ...(first ? [] : [["steps", T("stop_steps")]]), ["loss", T("stop_loss")], ["residual", T("stop_residual")]];
+  const list = el("select", { onchange() { store.stop = this.value; again(); place.querySelector("select").focus(); } }, ...choices.map(([value, words]) => option(value, words, (store.stop || "") == value)));
+  place.replaceChildren(el("label", { className: "wide" }, el("span", { textContent: T("stop_when") }), list));
+  if (!["loss", "residual"].includes(store.stop)) return;
+  place.append(el("label", {}, el("span", { textContent: T("stop_value") }), el("input", { type: "text", inputMode: "decimal", placeholder: language == "ru" ? "0,001" : "0.001", value: store.stop_value || "", name: "stop_value", oninput() { this.classList.remove("wrong"); store.stop_value = this.value; touched(); } })));
+  if (first) place.append(el("p", { className: "note wide", textContent: T("stop_note") }));
 }
 function drawRows() {
   $("edges").hidden = !shape; $("edges_wait").hidden = !!shape;
@@ -592,7 +632,7 @@ function takeConditions(found) {
   if (task == "flow") $("heat").checked = Object.values(found).some(given => HEAT.some(name => name in given));
 }
 function takeShape(found) {
-  shape = found; sensors = null; answered = null; job = null;
+  shape = found; sensors = null; answered = null; job = null; curves = null;
   for (const name of Object.keys(chosen)) delete chosen[name];
   $("result_problem").textContent = $("problem").textContent = $("conditions_problem").textContent = "";
   placing.zone = null; placing.near = "";
@@ -834,7 +874,11 @@ $("form").onsubmit = async event => {
     if (unknown && !sensors) throw new Error(T("need_sensors"));
     if (sensors && task != "flow" && !unknown) throw new Error(T("need_unknown"));
     if (placing.zone && placed().zone.flat().some(end => !end.trim())) { openStep("s_points"); throw new Error(T("need_zone")); }
-    const { seed, sensor_weight } = net, settings = Object.fromEntries([...shown(), "points"].map(name => [name, net[name] || ""])), warm = task == "flow" && $("heat").checked;
+    for (const [store, place] of [[net, "stopping"], ...(task == "flow" && $("heat").checked ? [[heatNet, "heat_stopping"]] : [])]) {
+      const box = $(place).querySelector("input");
+      if (box && !(+box.value.trim().replace(",", ".") > 0)) { openStep("more"); box.classList.add("wrong"); box.focus(); throw new Error(T("need_stop")); }
+    }
+    const { seed, sensor_weight } = net, settings = Object.fromEntries([...shown(), "points", "stop", "stop_value"].map(name => [name, net[name] || ""])), warm = task == "flow" && $("heat").checked;
     const order = { shape: shape.shape, task, fields: typed[task], conditions: rows, heat: warm, quality: $("quality").value, seed, sensors: unknown ? sensors.sensors : null, settings: unknown ? { ...settings, sensor_weight } : settings, heat_settings: heatNet, placing: placed() }, own = placed().layout != "auto" || !!placing.zone;
     asked = { shape, task, heat: warm, own, wall: rows.findLast(row => row.type == "wall")?.group };
     busy(true);
@@ -847,25 +891,98 @@ function busy(on) {
   $("go").disabled = $("points").disabled = $("example").disabled = $("solid_example").disabled = $("sensor_example").disabled = $("empty_load").disabled = $("empty_example").disabled = on; $("working").hidden = !on;
   $("stop").disabled = false;
   if (on) {
-    answered = null; $("told").textContent = $("result_problem").textContent = ""; $("filled").style.clipPath = ""; $("working_words").textContent = T("working", 1, asked.heat ? 2 : 1, 0);
-    show(mode == "result" ? "shape" : mode);
+    answered = null; curves = { training: [], rows: [], count: 0, names: asked.task == "flow" ? ["flow", ...(asked.heat ? ["temperature"] : [])] : ["temperature"] }; $("told").textContent = $("result_problem").textContent = ""; $("filled").style.clipPath = ""; $("working_words").textContent = T("working", 1, asked.heat ? 2 : 1, 0);
+    show("convergence");
     if (innerWidth <= 860) $("working").scrollIntoView();
   }
 }
+// How the training goes: curves that grow while it runs.
+const RESIDUALS = { equation: "#257de0", forces: "#257de0", outline: "#f47230", flux: "#00b894", passes: "#00b894", sensors: "#f2a600", leaves: "#f2a600" };
+let pointed = null;  // the network and the step under the mouse
+function takeCurves(r) {
+  curves.training = r.training; curves.count += r.curves.length;
+  for (const [number, step, stage, loss, residuals] of r.curves) (curves.rows[number] ??= []).push({ step, stage, loss, ...residuals });
+  if (mode == "convergence" && r.state == "running") drawCurves();
+}
+function drawCurves() {
+  const several = curves.names.length > 1, wide = $("stage").clientWidth - 48, columns = innerWidth > 860 ? 2 : 1;
+  const W = columns == 2 ? (wide - 36) / 2 : wide, H = Math.max(190, Math.min(420, ($("stage").clientHeight - (curves.over ? 190 : 90)) / curves.names.length - (several ? 80 : 52)));
+  const parts = curves.names.map((network, number) => {
+    const rows = curves.rows[number] || [], about = curves.training[number], out = el("div");
+    if (several) out.append(el("h3", { textContent: T("n_" + network) }));
+    if (!rows.length) { if (number) out.append(el("p", { className: "note", textContent: T("c_waits") })); return out; }
+    const last = rows.at(-1).step, end = Math.max(1, last, curves.over || curves.training.length > number + 1 ? 0 : about.steps), at = pointed?.number == number ? rows.reduce((a, b) => Math.abs(b.step - pointed.step) < Math.abs(a.step - pointed.step) ? b : a) : null, now = at || rows.at(-1);
+    const names = Object.keys(rows[0]).filter(name => name in RESIDUALS), word = name => T("r_" + name + (name == "outline" ? "_" + network : ""));
+    const graph = (kind, lines) => el("div", {}, el("div", { className: "head" }, el("b", { textContent: T("c_" + kind) }), el("span", { className: "note", textContent: T(`c_${kind}_note`) })),
+      el("div", { className: "legend" }, ...lines.map(([name, words, color]) => el("span", {}, el("i", { style: `background:${color}` }), words + " ", el("b", { textContent: now[name] == null ? "" : tiny(now[name]) }))), ...(kind == "loss" ? [el("span", { className: "note", textContent: `${T("c_step")} ${now.step}` })] : [])),
+      drawGraph(rows, lines, about.targets[kind == "loss" ? "loss" : "residual"], end, at, W, H, number));
+    out.append(el("div", { className: "graphs" }, graph("loss", [["loss", "loss", "#46307e"]]), graph("residuals", names.map(name => [name, word(name), RESIDUALS[name]]))));
+    if (curves.over && !about.reached && about.fell > 1 && about.falling != null) out.append(el("p", { className: "note", style: "margin:4px 0 0", textContent: T("c_fell", (+about.fell.toPrecision(2)).toLocaleString(language), about.falling) }));
+    return out;
+  });
+  const words = el("div", { className: "words" }, el("p", { textContent: [T("c_how"), ...(curves.names[0] == "flow" ? [T("c_jumps")] : [])].join(" ") }));
+  if (curves.over) words.append(...(answered ? [el("p", { textContent: T("c_only") })] : []), el("div", { className: "row", style: "margin-top:9px" },
+    ...[["save_graph", "/convergence.png", "convergence.png"], ["save_numbers", "/convergence.csv", "convergence.csv"]].map(([key, path, name]) => el("button", { type: "button", textContent: T(key),
+      async onclick() { try { save(await (await call(path, { job }, undefined, "GET")).blob(), name); } catch (error) { $("result_problem").textContent = error.message; } } }))));
+  $("curves").replaceChildren(...parts, words);
+}
+const tiny = v => { const out = v >= 0.01 && v < 1000 ? String(+v.toPrecision(3)) : v.toExponential(1); return language == "ru" ? out.replace(".", ",") : out; };
+function drawGraph(rows, lines, target, end, at, W, H, number) {
+  const make = (tag, traits, words) => { const made = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const name in traits) made.setAttribute(name, traits[name]); if (words != null) made.textContent = words; return made; };
+  const left = 50, right = W - 8, top = 22, bottom = H - 36, found = lines.flatMap(([name]) => rows.map(row => row[name])).filter(v => v > 0);
+  if (target) found.push(target);
+  const low = Math.floor(Math.log10(found.reduce((a, b) => Math.min(a, b), Infinity)) + 1e-9), high = Math.max(low + 1, Math.ceil(Math.log10(found.reduce((a, b) => Math.max(a, b), 0)) - 1e-9));
+  const X = step => left + (right - left) * step / end, Y = v => bottom - (bottom - top) * (Math.log10(v) - low) / (high - low);
+  const out = make("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "img", "aria-label": lines.map(line => line[1]).join(", ") });
+  const jump = Math.ceil((high - low) / Math.max(2, Math.floor((bottom - top) / 26))), up = "⁰¹²³⁴⁵⁶⁷⁸⁹";
+  for (let k = low; k <= high; k += jump) {
+    out.append(make("line", { x1: left, x2: right, y1: Y(10 ** k), y2: Y(10 ** k), stroke: k == low ? "#b9b3cc" : "#e7e4f0" }));
+    out.append(make("text", { x: left - 7, y: Y(10 ** k) + 4, "text-anchor": "end" }, k >= -3 && k <= 3 ? String(10 ** k > 1 ? 10 ** k : +(10 ** k).toFixed(3)).replace(".", language == "ru" ? "," : ".") : "10" + (k < 0 ? "⁻" : "") + [...String(Math.abs(k))].map(d => up[d]).join("")));
+  }
+  const rough = end / Math.max(2, Math.floor(W / 90)), ten = 10 ** Math.floor(Math.log10(rough)), pace = Math.max(1, [1, 2, 5, 10].map(m => m * ten).find(m => m >= rough));
+  for (let step = 0; step <= end; step += pace) out.append(make("text", { x: X(step), y: bottom + 17, "text-anchor": "middle" }, step));
+  out.append(make("text", { x: right, y: bottom + 32, "text-anchor": "end" }, T("c_step")));
+  // Where one stage of the training ends and the next one begins.
+  let free = -Infinity;
+  const begins = rows.filter((row, i) => !i || row.stage != rows[i - 1].stage);
+  begins.forEach((row, i) => {
+    const x = X(row.step), words = T("g_" + row.stage), room = (i + 1 < begins.length ? X(begins[i + 1].step) : right) - x;
+    if (i) out.append(make("line", { x1: x, x2: x, y1: top - 14, y2: bottom, stroke: "#c9c4d8" }));
+    if (words.length * 6.6 < room && x > free) { out.append(make("text", { x: x + 4, y: top - 8 }, words)); free = x + words.length * 6.6; }
+  });
+  if (target) { out.append(make("line", { x1: left, x2: right, y1: Y(target), y2: Y(target), stroke: "#625b78", "stroke-dasharray": "5 4" })); out.append(make("text", { x: left + 4, y: Y(target) - 5 }, T("c_target"))); }
+  const each = Math.ceil(rows.length / 1500);  // more points than that cannot be seen
+  for (const [name, , color] of lines) {
+    let path = "", pen = "M";
+    rows.forEach((row, i) => { if (i % each && i < rows.length - 1) return; if (!(row[name] > 0)) { pen = "M"; return; } path += `${pen}${X(row.step).toFixed(1)} ${Y(row[name]).toFixed(1)}`; pen = "L"; });
+    out.append(make("path", { d: path, fill: "none", stroke: color, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+    const dot = at || rows.at(-1); if (dot[name] > 0) out.append(make("circle", { cx: X(dot.step), cy: Y(dot[name]), r: 4, fill: color, stroke: "#fff", "stroke-width": 2 }));
+  }
+  if (at) out.append(make("line", { x1: X(at.step), x2: X(at.step), y1: top, y2: bottom, stroke: "#625b78", "stroke-width": 1 }));
+  out.spot = x => ({ number, step: (x - left) / (right - left) * end });
+  return out;
+}
+$("curves").onpointermove = event => {
+  const graph = event.target.closest("svg"); if (!graph && !pointed) return;
+  pointed = graph ? graph.spot(event.clientX - graph.getBoundingClientRect().left) : null; drawCurves();
+};
+$("curves").onpointerleave = () => { if (pointed) { pointed = null; drawCurves(); } };
+addEventListener("resize", () => { if (mode == "convergence" && curves) drawCurves(); });
 async function follow() {
   for (;;) {
     await new Promise(done => setTimeout(done, 400));
-    const r = await send("/report", { job }, undefined, "GET");
+    const r = await send("/report", { job, since: curves.count }, undefined, "GET");
+    takeCurves(r);
     if (r.state == "running") {
       const all = (r.network - 1 + r.share) / r.networks;
       $("filled").style.clipPath = `inset(0 ${100 - 100 * all}% 0 0)`;
       if (!$("stop").disabled) $("working_words").textContent = r.share >= 0.999 ? T("checking") : T("working", r.network, r.networks, Math.floor(100 * r.share));
       continue;
     }
-    busy(false);
+    busy(false); curves.over = true;
     if (r.state == "done") { answered = { ...asked, report: r }; for (const name of ["kind", "what", "axis", "wall"]) $(name).replaceChildren();
       $("line_line").replaceChildren(); $("low").value = $("high").value = $("levels").value = ""; drawOutcome(); drawView(); show("result"); if (innerWidth <= 860) $("bar").scrollIntoView(); }
-    else $("problem").textContent = r.state == "stopped" ? T("stopped") : r.message;
+    else { $("problem").textContent = r.state == "stopped" ? T("stopped") : r.message; if (!curves.count) curves = null; show(); }
     return;
   }
 }

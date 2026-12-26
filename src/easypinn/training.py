@@ -14,6 +14,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 import torch
 
+from .history import History
 from .inputs import DTYPE
 from .inputs import number as check_number
 from .messages import fail
@@ -53,6 +54,8 @@ class Settings:
     learning_rate: float = 5e-3
     activation: str = "tanh"
     newton_steps: int = 0
+    stop_loss: float = None
+    stop_residual: float = None
 
 
 QUALITY = {
@@ -93,8 +96,9 @@ def settings_for(quality, manual, usual=None):
     if not isinstance(quality, str) or quality not in usual:
         fail("quality", value=repr(quality))
     for name, value in manual.items():
-        if name == "learning_rate":
-            check_number(name, value, positive=True)
+        if name in ("learning_rate", "stop_loss", "stop_residual"):
+            if value is not None or name == "learning_rate":
+                check_number(name, value, positive=True)
             continue
         if name == "activation":
             if value not in ACTIVATIONS:
@@ -246,13 +250,21 @@ def sample(count, dimensions, seed):
 
 
 _watcher = None
+# At first these conditions count less, so that the network finds the equation at all.
+_EASED = {"outline": 1 / 3, "flux": 1 / 3}
+
+
+class _Reached(Exception):
+    """The loss is as small as the user asked for."""
 
 
 @contextlib.contextmanager
 def watching(watcher):
-    """While this lasts, watcher(done, total) is called at every step of every training.
+    """While this lasts, watcher(done, total, history) is called at every step of every training.
 
-    An exception raised by it stops the training.
+    history is a new one for each network and holds what is known so far, see history.py.
+
+    An exception raised by the watcher stops the training.
     """
     global _watcher
     before, _watcher = _watcher, watcher
@@ -266,8 +278,8 @@ def train(make_residual, settings, seed, waviness=(1.0, 1.0), outputs=1, unknown
     """Return a network trained by Adam, then L-BFGS, then Newton's steps, each if asked for.
 
     make_residual(*points) gives a function that says how far the equation
-    is from being satisfied by a network at those points. It is told the stage:
-    0 at first, 1 for the final polish. waviness is roughly how
+    is from being satisfied by a network at those points: for each condition its
+    name, how much it counts and the misses. waviness is roughly how
     many half-waves the answer has along each input. unknowns: how many numbers
     of the equation to find along the way; they are in network.unknown, from 0.
     begin(network) may set the first weights in its own way. rise: the part of Newton's
@@ -275,6 +287,9 @@ def train(make_residual, settings, seed, waviness=(1.0, 1.0), outputs=1, unknown
 
     For Newton's steps the residual must be a list of parts, see balance.py; share,
     from 0 to 1, says how much of the hard part of the equation to count.
+
+    The training ends after the steps in settings, or earlier if stop_loss and
+    stop_residual are given and reached. network.history tells how it went.
     """
     # The user's own torch random state stays untouched.
     with torch.random.fork_rng(devices=[]):
@@ -286,57 +301,93 @@ def train(make_residual, settings, seed, waviness=(1.0, 1.0), outputs=1, unknown
         network.unknown = torch.nn.Parameter(torch.zeros(unknowns, dtype=DTYPE))
     residual = make_residual(*sample(settings.points, len(waviness), seed))
     parameters = list(network.parameters())
+    targets = {"loss": settings.stop_loss, "residual": settings.stop_residual}
+    history = network.history = History({name: value for name, value in targets.items() if value is not None})
     done, total = 0, settings.adam_steps + settings.lbfgs_steps + settings.newton_steps
 
     def count():
         nonlocal done
         if _watcher:
-            _watcher(min(done, total), total)
+            _watcher(min(done, total), total, history)
         done += 1
+
+    lowest = {}
 
     def closure(stage):
         count()
         for parameter in parameters:
             parameter.grad = None
-        loss = _total(residual, network) if isinstance(residual, list) else residual(network, stage).square().mean()
+        if isinstance(residual, list):
+            squares = _squares(residual, network)
+            loss, now = sum(squares), _sizes(residual, squares)
+            shown = stage
+        else:
+            parts = residual(network)
+            shown = stage if any(name in _EASED for name, _, _ in parts) or stage == "adam" else "lbfgs"
+            loss = _mean_square([(strength * (1 if stage == "polish" else _EASED.get(name, 1)), misses) for name, strength, misses in parts])
+            now = {name: float(misses.detach().square().mean().sqrt()) for name, _, misses in parts}
+        value = float(loss.detach())
+        # L-BFGS tries steps and takes back those that make the loss larger: leave them out.
+        if stage == "adam" or value <= lowest.get(stage, math.inf):
+            lowest[stage] = value
+            if not isinstance(residual, list):  # the same loss at every stage, whatever is eased
+                value = sum((strength * now[name]) ** 2 for name, strength, _ in parts)
+            if history.add(done - 1, shown, value, now):
+                raise _Reached
         loss.backward()
         return loss
 
-    if settings.adam_steps:
-        rate = settings.learning_rate
-        adam = torch.optim.Adam(parameters, lr=rate)
-        schedule = torch.optim.lr_scheduler.CosineAnnealingLR(adam, settings.adam_steps, eta_min=rate / 10)
-        for _ in range(settings.adam_steps):
-            adam.step(lambda: closure(0))
-            schedule.step()
-    early = settings.lbfgs_steps // 3
-    _lbfgs(parameters, lambda: closure(0), early)
-    _lbfgs(parameters, lambda: closure(1), settings.lbfgs_steps - early)
-    if settings.newton_steps:
-        done = settings.adam_steps + settings.lbfgs_steps
+    with contextlib.suppress(_Reached):
+        if settings.adam_steps:
+            rate = settings.learning_rate
+            adam = torch.optim.Adam(parameters, lr=rate)
+            schedule = torch.optim.lr_scheduler.CosineAnnealingLR(adam, settings.adam_steps, eta_min=rate / 10)
+            for _ in range(settings.adam_steps):
+                adam.step(lambda: closure("adam"))
+                schedule.step()
+        early = settings.lbfgs_steps // 3
+        _lbfgs(parameters, lambda: closure("lbfgs"), early)
+        _lbfgs(parameters, lambda: closure("polish"), settings.lbfgs_steps - early)
+    if settings.newton_steps and not history.reached:
+        planned = settings.adam_steps + settings.lbfgs_steps
+        # L-BFGS may look at the loss more often than it makes steps.
+        extra, done = max(done - planned, 0), planned
         gentle = round(rise * settings.newton_steps) if done == 0 else 0
         _newton(network, lambda turn: make_residual(*sample(settings.points, len(waviness), seed + turn)),
-                settings.newton_steps, gentle, count)
+                settings.newton_steps, gentle, count, lambda *row: history.add(extra + done - 1, *row))
+    if _watcher:
+        _watcher(total, total, history)
     return network.requires_grad_(False)
 
 
-def _total(parts, network, share=1.0):
-    """The sum of the squares of all misses."""
-    return sum(part.misses(network, share).square().sum() for part in parts)
+def _mean_square(parts):
+    """Each part counts by its mean square, however many points it has."""
+    total = sum(len(misses) for _, misses in parts)
+    return torch.cat([strength * misses * math.sqrt(total / len(misses)) for strength, misses in parts]).square().mean()
+
+
+def _squares(parts, network, share=1.0):
+    """The sum of the squares of the misses, for each part."""
+    return [part.misses(network, share).square().sum() for part in parts]
+
+
+def _sizes(parts, squares):
+    """How far each named condition is from being satisfied, whatever it counts."""
+    return {part.name: math.sqrt(float(torch.as_tensor(square).detach())) / part.strength for part, square in zip(parts, squares) if part.name}
 
 
 def _size(parts, network, share):
     with torch.no_grad():
-        return float(_total(parts, network, share))
+        return float(sum(_squares(parts, network, share)))
 
 
 def _slopes(network, parts, share):
-    """The sum of the squares, half its slope along every weight, and the table of Newton's steps.
+    """The sum of the squares for each part, half the slope of their total along every weight, and the table of Newton's steps.
 
     How each miss depends on the weights is found with fewer digits, which is twice
     as fast; the misses themselves are not.
     """
-    total, push, square = 0.0, 0.0, 0.0
+    squares, push, square = [], 0.0, 0.0
     for part in parts:
         with torch.no_grad():
             misses = part.misses(network, share)
@@ -351,17 +402,19 @@ def _slopes(network, parts, share):
                 )], 1))
             slopes = slopes + part.gather(piece, torch.cat(found))
         slopes = part.weigh(slopes)
-        total += float(misses @ misses)
+        squares.append(float(misses @ misses))
         push = push + (slopes.T @ misses.to(ROUGH)).to(DTYPE)
         square = square + (slopes.T @ slopes).to(DTYPE)
-    return total, push, square
+    return squares, push, square
 
 
-def _newton(network, draw, steps, gentle, count):
+def _newton(network, draw, steps, gentle, count, note):
     """Levenberg-Marquardt: solve for the weights as if every miss were linear in them.
 
     draw(turn) gives the parts for a new set of points. During the first `gentle`
     steps the hard part of the equation is switched on little by little.
+    note(stage, loss, residuals) is told how things stand before each step and at the end;
+    if it answers True, that is good enough.
     """
     parameters = list(network.parameters())
     caution = 1e-2
@@ -370,7 +423,10 @@ def _newton(network, draw, steps, gentle, count):
         if step % _REFRESH == 0:
             parts = draw(step // _REFRESH)
             share = min(1.0, 0.05 + step / gentle) if gentle else 1.0
-        loss, push, square = _slopes(network, parts, share)
+        squares, push, square = _slopes(network, parts, share)
+        loss = sum(squares)
+        if note("newton" if share == 1 else "start", loss, _sizes(parts, squares)):
+            break
         if loss < 1e-8 and share == 1:
             break
         usual = square.diagonal().mean()
@@ -388,6 +444,11 @@ def _newton(network, draw, steps, gentle, count):
             caution *= 4
         else:
             torch.nn.utils.vector_to_parameters(before, parameters)
+    else:
+        with torch.no_grad():
+            squares = [float(square) for square in _squares(parts, network, share)]
+        count()
+        note("newton" if share == 1 else "start", sum(squares), _sizes(parts, squares))
 
 
 def _lbfgs(parameters, closure, steps):

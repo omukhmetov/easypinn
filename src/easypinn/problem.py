@@ -5,6 +5,7 @@ from functools import partial
 
 import torch
 
+from .history import target_words
 from .inputs import number
 from .messages import fail, text
 from .result import percent, relative_error
@@ -30,6 +31,7 @@ class Problem:
     _more_settings = ()  # names of settings that a subclass reads itself
     _reference_doubt = 0.0  # how inexact the classical solver itself may be
     _quantity = "temperature"
+    _networks = ("temperature",)  # what each network that is trained finds, in this order
     _name = None  # how to call it in messages, if not by its type
     _quality = None  # usual settings, if not the common ones
     _unknowns = 0  # numbers to find from measurements
@@ -44,7 +46,9 @@ class Problem:
         Anything about the network can be set by hand; the rest comes from quality:
         layers, neurons (in each layer), points (where the equation is checked),
         adam_steps, lbfgs_steps (0 switches that optimizer off), learning_rate,
-        activation ("tanh", "sin" or "swish"). For shapes from CSV also
+        activation ("tanh", "sin" or "swish"). stop_loss or stop_residual: end the
+        training as soon as the loss, or the largest residual, is that small; the
+        steps are then the upper limit. plot_convergence() shows usual values. For shapes from CSV also
         outline_weight: how much more the conditions count than the equation;
         layout ("auto", "even", "grid", "walls"), near, zone and zone_share: how the
         points are placed, see show_points() and placing.py.
@@ -63,9 +67,10 @@ class Problem:
         draft = self._result_type(self, function, 0.0)
         error = max(relative_error(draft._evaluate(*places), reference), self._found_error)
         result = self._result_type(self, function, error)
+        result.history = {self._networks[-1]: network.history}
         if not quiet:
             print(result.message())
-            for note in self._notes():
+            for note in self._notes() + result.stops():
                 print(note)
         return result
 
@@ -79,6 +84,9 @@ class Problem:
         given = asdict(settings)
         steps = [(name, given[f"{name}_steps"]) for name in ("adam", "lbfgs", "newton")]
         steps = ", ".join(text(f"steps_{name}", count=count) for name, count in steps if count)
+        targets = {name: given[f"stop_{name}"] for name in ("loss", "residual") if given[f"stop_{name}"]}
+        if targets:
+            steps = text("until", steps=steps, targets=target_words(targets))
         return text("solving", name=self._name or type(self).__name__, steps=steps, **given)
 
     def _settle(self, network):
@@ -122,8 +130,8 @@ class Problem:
         table = torch.stack([on_n, on_s, on_r, on_ss, on_rr]) / self._scale
         known = known / self._scale
 
-        def residual(network, stage):
-            return (table * torch.stack(network.with_derivatives(s, r))).sum(0) + known
+        def residual(network):
+            return [("equation", 1, (table * torch.stack(network.with_derivatives(s, r))).sum(0) + known)]
 
         return residual
 

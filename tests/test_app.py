@@ -91,6 +91,41 @@ def test_example_from_start_to_answer(page, task):
     assert "temperature" in page.post("/value", place, job=job)["values"]
 
 
+@pytest.mark.parametrize("task", ["solid", "flow"])
+def test_the_page_can_draw_the_training_while_it_runs(page, task):
+    _, order = page.order(task)
+    job, rows = page.post("/solve", order)["job"], []
+    while True:
+        report = json.loads(page.get("/report", job=job, since=len(rows)))
+        rows += report["curves"]
+        if report["state"] != "running":
+            break
+        time.sleep(0.05)
+    assert report["state"] == "done"
+    assert rows == json.loads(page.get("/report", job=job))["curves"]  # nothing twice, nothing lost
+    names = ["flow", "temperature"] if task == "flow" else ["temperature"]
+    assert [part["name"] for part in report["training"]] == names
+    assert {row[0] for row in rows} == set(range(len(names)))
+    for number in range(len(names)):
+        steps = [row[1] for row in rows if row[0] == number]
+        assert steps == sorted(set(steps))
+    assert page.get("/convergence.png", job=job).startswith(b"\x89PNG")
+    table = page.get("/convergence.csv", job=job).decode().splitlines()
+    assert table[0].startswith("network,step,stage,loss,residual_") and len(table) == len(rows) + 1
+
+
+def test_training_stops_at_the_loss_chosen_on_the_page(page):
+    _, order = page.order("flow")
+    order["settings"] |= {"stop": "loss", "stop_value": "1000000"}
+    order["heat_settings"] = {"stop": "steps"}
+    report = page.finish(page.post("/solve", order)["job"])
+    assert [part["reached"] for part in report["training"]] == [True, False]
+    assert report["training"][1]["targets"] == {}
+    assert sum("training stopped at step" in note for note in report["notes"]) == 1
+    order["settings"]["stop_value"] = ""
+    assert page.ask("POST", "/solve", {}, json.dumps(order).encode())[0] == 400
+
+
 def test_settings_reach_the_networks(page):
     _, order = page.order("flow", heat_settings={"neurons": "9", "activation": "sin"}, seed="3")
     page.finish(page.post("/solve", order)["job"])

@@ -515,8 +515,7 @@ class PoissonShape(PointsInside, Problem):
             firsts = [part * r for part, r in zip(found[:count], ratio)]
             return firsts, [part * r**2 for part, r in zip(found[count:], ratio)]
 
-        def residual(network, stage):
-            strength = outline_weight * (1 if stage else 1 / 3)
+        def residual(network):
             firsts, seconds = slopes_of(network, inside)
             heat = load
             if drift:
@@ -526,7 +525,7 @@ class PoissonShape(PointsInside, Problem):
             balance = sum(seconds) + share * heat
             if drift:
                 balance = weight_inside * balance
-            parts = [balance, strength * (network(*fixed) - wanted)]
+            parts = [("equation", 1, balance), ("outline", outline_weight, network(*fixed) - wanted)]
             if through:
                 middle, normal, flux, weight, already, looked_for = through
                 firsts, _ = slopes_of(network, middle)
@@ -534,12 +533,10 @@ class PoissonShape(PointsInside, Problem):
                 wanted_flux = share * flux
                 if self.unknown and self.unknown != "conductivity":
                     wanted_flux = flux * (1 - looked_for) + network.unknown[0] * looked_for
-                parts.append(strength * weight * (entering + already - wanted_flux))
+                parts.append(("flux", outline_weight, weight * (entering + already - wanted_flux)))
             if measured:
-                parts.append(sensor_weight * (network(*measured[0]) - measured[1]))
-            # Each part counts by its mean square, however many points it has.
-            total = sum(len(part) for part in parts)
-            return torch.cat([part * math.sqrt(total / len(part)) for part in parts])
+                parts.append(("sensors", sensor_weight, network(*measured[0]) - measured[1]))
+            return parts
 
         return residual
 
