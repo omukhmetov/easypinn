@@ -41,6 +41,28 @@ _TEXTS = {
         "en": "Unknown setting {name}. You can set: {known}.",
         "ru": "Незнакомая настройка {name}. Можно задать: {known}.",
     },
+    "need_initial": {
+        "en": "Give the temperature at the start as well, for example initial=20.",
+        "ru": "Укажите и начальную температуру, например initial=20.",
+    },
+    "initial_needs_time": {
+        "en": "initial is the temperature at the start. It is used together with time, for example time=600.",
+        "ru": "initial это начальная температура. Она нужна вместе с временем, например time=600.",
+    },
+    "time_alone": {
+        "en": "With time only the heating and cooling of a shape can be computed so far, without velocity and without sensors.",
+        "ru": "Во времени пока считается только нагрев и остывание детали, без velocity и без датчиков.",
+    },
+    "few_points": {
+        "en": "{moments} moments share the points, so set points to at least {least}.",
+        "ru": "Точки делятся между {moments} моментами времени, поэтому задайте points не меньше {least}.",
+    },
+    "many_places": {
+        "en": "One graph can show at most {most} places.",
+        "ru": "На одном графике помещается не больше {most} точек.",
+    },
+    "time_axis": {"en": "time", "ru": "время"},
+    "unit_time": {"en": "s", "ru": "с"},
     "whole_number": {
         "en": "{name} must be a whole number, at least {least}; you passed {value}.",
         "ru": "{name}: нужно целое число не меньше {least}, вы передали {value}.",
@@ -214,6 +236,10 @@ _TEXTS = {
     "rough_reference": {
         "en": "Note: the reference solution itself may be off by about {error}. More points in the file make the check more exact.",
         "ru": "Замечание: само контрольное решение может ошибаться примерно на {error}. Чем больше точек в файле, тем точнее проверка.",
+    },
+    "fine_later": {
+        "en": "The error is largest at the start. From t = {moment} on it is at most {error}.",
+        "ru": "Ошибка самая большая в начале. Начиная с t = {moment} она не больше {error}.",
     },
     "bad_flow_type": {
         "en": '{name}, line {line}: unknown type "{cell}". Use speed, velocity_x, velocity_y, velocity_z, wall, outlet, '

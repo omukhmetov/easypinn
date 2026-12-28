@@ -171,7 +171,7 @@ def without_flat_cells(nodes, cells):
     return nodes, kept[measures(nodes, kept) > limit], parents
 
 
-def _ties(cells, corners, count):
+def ties(cells, corners, count):
     """Stiffness of completely flat cells.
 
     Such a cell joins two different cuts of the same quadrilateral. As its volume
@@ -230,7 +230,7 @@ def finite_elements(nodes, cells, source, fixed, fluxes, drift=None):
     rows, columns = np.repeat(cells, count, axis=1).ravel(), np.tile(cells, count).ravel()
     matrix = coo_matrix((local.ravel(), (rows, columns)), shape=(len(nodes),) * 2).tocsr()
     if len(flat_cells):
-        matrix = matrix + _ties(flat_cells, flat_corners, len(nodes))
+        matrix = matrix + ties(flat_cells, flat_corners, len(nodes))
 
     load = np.zeros(len(nodes))
     np.add.at(load, cells, push)
@@ -240,7 +240,8 @@ def finite_elements(nodes, cells, source, fixed, fluxes, drift=None):
     u = np.zeros(len(nodes))
     known = np.fromiter(fixed, int)
     u[known] = np.fromiter(fixed.values(), float)
-    free = np.setdiff1d(np.unique(cells), known)
+    # Nodes of flat cells only take part too: their neighbors are tied to them.
+    free = np.setdiff1d(np.unique(np.vstack([cells, flat_cells])), known)
     if len(free):
         inner, right = matrix[free][:, free], (load - matrix @ u)[free]
         if nodes.shape[1] == 2:

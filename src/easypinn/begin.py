@@ -24,7 +24,8 @@ def begin_flat(network, shape):
     slope = np.stack([np.cos(2 * np.pi * chance[2]), np.sin(2 * np.pi * chance[2])], 1) / size[:, None]
     shift = (slope * (shape.nodes.min(0) + extent / 2 - shape.nodes[at])).sum(1)
     with torch.no_grad():
-        layer.weight.copy_(_tensor(slope * extent / 2) / network.stretch)
+        layer.weight.zero_()
+        layer.weight[:, :2] = _tensor(slope * extent / 2) / network.stretch[:2]
         layer.bias.copy_(_tensor(shift))
 
 

@@ -337,6 +337,45 @@ def draw_line(result, name, start, end, look):
     return figure, [axes]
 
 
+def draw_over_time(result, places, save, units):
+    """The temperature at some places from the start to the end."""
+    colors = ("#46307e", "#1b8a7d", "#b8621b", "#8a2b4f", "#4b6a9b", "#6b6b1f")
+    if len(places) > len(colors):
+        fail("many_places", most=len(colors))
+    figure, axes, _ = _curve_axes({"units": units})
+    for place, color in zip(places, colors):
+        t, u = result.over_time(*place)
+        axes.plot(t, u, color=color, linewidth=2, label=result.problem.geometry.place(place))
+    axes.set_xlim(0, result.problem.time)
+    axes.set_xlabel(text("time_axis") + (f", {text('unit_time')}" if units else ""))
+    axes.set_ylabel(result._label("temperature", units))
+    if len(places) > 1:
+        axes.legend(frameon=False)
+    else:
+        axes.set_title(result.problem.geometry.place(places[0]))
+    words, color = result._warning("temperature")
+    if words:
+        axes.set_title("\n".join(filter(None, (axes.get_title(), words))), color=color, fontsize=10)
+    return _show(figure, save)
+
+
+def animate_shape(result, save, frames, look):
+    """One picture after another, from the start to the end."""
+    import io
+
+    import matplotlib.pyplot as plt
+    from PIL import Image
+
+    pictures = []
+    for t in np.linspace(0, result.problem.time, frames):
+        file = io.BytesIO()
+        plt.close(result.moment(t).plot(file, **look))
+        picture = Image.open(file).convert("RGB")
+        size = pictures[0].size if pictures else (720, round(720 * picture.height / picture.width))
+        pictures.append(picture.resize(size, Image.LANCZOS))
+    pictures[0].save(save, format="GIF", save_all=True, append_images=pictures[1:], duration=[80] * (frames - 1) + [1500], loop=0)
+
+
 def _chains(faces):
     """Edges joined into lines from end to end; a closed one ends where it begins."""
     near = {}

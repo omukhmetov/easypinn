@@ -24,16 +24,17 @@ import torch
 
 from .flow import FlowShape, read_flow_conditions
 from .geometry import Geometry
+from .heating import MOMENTS
 from .history import write_histories
 from .messages import EasyPinnError, fail, set_language, text
 from .placing import Placing
 from .result import COLORS
 from .shape import CARRIED_OUTLINE, SENSOR_OUTLINE, SENSOR_WEIGHT, Flux, PoissonShape, read_conditions, read_sensors
 from .template import make_channel_template, make_convection_template, make_flow_template, make_sensor_template, make_template
-from .training import FLOW_QUALITY, HEAT_QUALITY, QUALITY, SOLID_FLOW_QUALITY, SOLID_HEAT_QUALITY, sample, settings_for, watching
+from .training import FLOW_QUALITY, HEAT_QUALITY, QUALITY, SOLID_FLOW_QUALITY, SOLID_HEAT_QUALITY, SOLID_HEATING_QUALITY, sample, settings_for, watching
 
 _LIMIT = 50  # megabytes in one request
-_WHOLE = ("layers", "neurons", "points", "adam_steps", "lbfgs_steps", "newton_steps")
+_WHOLE = ("layers", "neurons", "points", "adam_steps", "lbfgs_steps", "newton_steps", "moments")
 
 # Ready examples: how to write the files, and what goes into the fields.
 EXAMPLES = {
@@ -54,7 +55,12 @@ CONVECTION_EXAMPLE = (make_convection_template, {
     "viscosity": "0.000018", "density": "1.2", "conductivity": "0.026", "heat_capacity": "1005", "expansion": "0.0032", "gravity": "9.81",
 })
 SENSOR_EXAMPLE = (make_sensor_template, {"conductivity": "?", "source": "0"})
-_TASKS = {**EXAMPLES, "solid_flow": SOLID_FLOW_EXAMPLE, "convection": CONVECTION_EXAMPLE, "sensors": SENSOR_EXAMPLE}  # "sensors" is the task "solid" with measurements
+# A steel plate around a pipe that suddenly becomes hot.
+HEATING_EXAMPLE = (lambda folder, quiet: make_template(folder, dimensions=2, quiet=quiet), {
+    "conductivity": "50", "density": "7800", "heat_capacity": "480", "source": "0", "initial": "20", "time": "1", "time_unit": "h",
+})
+_UNITS = {"s": 1, "min": 60, "h": 3600}
+_TASKS = {**EXAMPLES, "heating": HEATING_EXAMPLE, "solid_flow": SOLID_FLOW_EXAMPLE, "convection": CONVECTION_EXAMPLE, "sensors": SENSOR_EXAMPLE}  # "sensors" is the task "solid" with measurements
 
 
 class _Stopped(Exception):
@@ -117,6 +123,8 @@ class _Job:
             out |= {"status": result.status, "error": _plain(result.error), "seconds": self.seconds,
                     "notes": self._problem._notes() + result.stops(),
                     "errors": {name: _plain(error) for name, error in getattr(result, "errors", {}).items()}}
+            if result.problem.time_dependent:
+                out["time"] = result.problem.time
             if getattr(result, "found", None) is not None:
                 out["found"] = {"name": result.problem.unknown_words(),
                                 "kind": "conductivity" if result.problem.unknown == "conductivity" else "flux", "value": result.found,
@@ -212,7 +220,7 @@ class Workshop:
         out |= self.load_conditions(out["shape"], task, "conditions.csv", (folder / "conditions.csv").read_bytes())
         if task == "sensors":
             out["measured"] = self.load_sensors(out["shape"], "sensors.csv", (folder / "sensors.csv").read_bytes())
-        return out | {"fields": fields, "rises": task == "convection"}
+        return out | {"fields": fields, "rises": task == "convection", "timed": task == "heating"}
 
     def example_file(self, task, name):
         folder = self._folder / secrets.token_hex(8)
@@ -245,7 +253,12 @@ class Workshop:
         if task == "carried":
             options |= {"density": amount("density"), "heat_capacity": amount("heat_capacity"),
                         "velocity": tuple(_formula(given.get(f"velocity_{axis}", "")) for axis in shape.axes)}
-        if order.get("sensors"):
+        if task == "solid" and order.get("timed"):
+            if given.get("time_unit") not in _UNITS:
+                fail("page_lost")
+            options |= {"density": amount("density"), "heat_capacity": amount("heat_capacity"),
+                        "time": amount("time") * _UNITS[given["time_unit"]], "initial": _formula(given.get("initial", ""))}
+        elif order.get("sensors"):
             if order["sensors"] not in self._sensors:
                 fail("page_lost")
             options["sensors"] = self._sensors[order["sensors"]]
@@ -288,8 +301,10 @@ class Workshop:
 
     def value(self, key, place):
         result = self._find(key).result
-        axes = result.problem.geometry.axes
-        found = result.at(*(_number(axis, place.get(axis, "")) for axis in axes))
+        spot = [_number(axis, place.get(axis, "")) for axis in result.problem.geometry.axes]
+        if "until" in place:
+            return {"until": result.time_until(_number("temperature", place["until"]), *spot)}
+        found = result.at(*spot, **({"t": _number("t", place["t"])} if "t" in place else {}))
         return {"values": found if isinstance(found, dict) else {"temperature": found}}
 
     def answer_file(self, key):
@@ -310,6 +325,8 @@ class Workshop:
         shape, flow = self._shape(key), given.get("task") == "flow"
         solid = shape.dimensions == 3
         usual = (SOLID_FLOW_QUALITY if solid else FLOW_QUALITY) if flow else SOLID_HEAT_QUALITY if solid else HEAT_QUALITY
+        if given.get("timed") and solid:
+            usual = SOLID_HEATING_QUALITY
         if given.get("sensors"):
             usual = None  # a number is looked for with the common settings
         count = _settings({"points": given.get("count", "")})
@@ -322,6 +339,27 @@ class Workshop:
     def draw_result(self, key, given):
         """The picture the page asks for: see plot() for what can be chosen."""
         result = self._find(key).result
+        if given.get("view") == "over_time":
+            place = [_number(axis, given.get(axis, "")) for axis in result.problem.geometry.axes]
+            return self._picture(lambda save: result.plot_over_time(place, save, units=True))
+        options = self._look(result, given)
+        return self._picture(lambda save: self._now(result, given).plot(save=save, units=True, points=bool(given.get("points")), **options))
+
+    def _now(self, result, given):
+        """The answer at the moment that the page asks for, if it changes with time."""
+        return result.moment(_number("t", given["t"])) if "t" in given and result.problem.time_dependent else result
+
+    def film(self, key, given):
+        result = self._find(key).result
+        file = self._folder / f"film-{secrets.token_hex(4)}.gif"
+        with self._drawing:
+            result.animate(file, frames=26, units=True, **self._look(result, given))
+        try:
+            return file.read_bytes()
+        finally:
+            file.unlink()
+
+    def _look(self, result, given):
         axes = result.problem.geometry.axes
         options = {name: given[name] for name in ("what", "view", "group", "colors") if given.get(name)}
         options |= {name: _number(name, given[name]) for name in ("low", "high") if given.get(name, "").strip()}
@@ -333,7 +371,11 @@ class Workshop:
         if given.get("view") == "line":
             for end in ("start", "end"):
                 options[end] = [_number(f"{end} {axis}", given.get(f"{end}_{axis}", "")) for axis in axes]
-        return self._picture(lambda save: result.plot(save=save, units=True, points=bool(given.get("points")), **options))
+        if result.problem.time_dependent and options.get("what", "temperature") == "temperature" and options.get("view") != "arrows":
+            # One scale for all moments, so that they can be compared.
+            low, high = result.limits()
+            options = {"low": low, "high": high} | options
+        return options
 
     def draw_training(self, key):
         """How the loss and the residuals went down, also for a calculation that was stopped."""
@@ -365,8 +407,10 @@ class Workshop:
         if shape.dimensions != 3 or given.get("what") not in result._known() or given.get("axis") not in shape.axes:
             fail("page_lost")
         limits = [_number(name, given[name]) if given.get(name, "").strip() else None for name in ("low", "high")]
+        if result.problem.time_dependent and given["what"] == "temperature":
+            limits = [usual if limit is None else limit for limit, usual in zip(limits, result.limits())]
         colors = given.get("colors") if given.get("colors") in COLORS else COLORS[0]
-        return solid_model(result, given["what"], given["axis"], _number(given["axis"], given.get("value")), colors, *limits)
+        return solid_model(self._now(result, given), given["what"], given["axis"], _number(given["axis"], given.get("value")), colors, *limits)
 
     def _picture(self, draw):
         import matplotlib.pyplot as plt
@@ -447,6 +491,8 @@ def usual_settings():
             "solid_flow_quality": {name: asdict(settings) for name, settings in SOLID_FLOW_QUALITY.items()},
             "heat_quality": {name: asdict(settings) for name, settings in HEAT_QUALITY.items()},
             "solid_heat_quality": {name: asdict(settings) for name, settings in SOLID_HEAT_QUALITY.items()}, "outline_weight": weights,
+            "heating_quality": {name: asdict(settings) for name, settings in HEAT_QUALITY.items()},
+            "solid_heating_quality": {name: asdict(settings) for name, settings in SOLID_HEATING_QUALITY.items()}, "moments": MOMENTS,
             "sensor_weight": SENSOR_WEIGHT, "card": torch.cuda.get_device_name() if torch.cuda.is_available() else ""}
 
 
@@ -509,6 +555,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send(workshop.solid(given.get("job"), given))
             elif address.path == "/report":
                 self._send(workshop.report(given.get("job"), int(given["since"]) if given.get("since", "").isdecimal() else 0))
+            elif address.path == "/film.gif":
+                self._send(workshop.film(given.get("job"), given), "image/gif", name="heating.gif")
             elif address.path == "/convergence.png":
                 self._send(workshop.draw_training(given.get("job")), "image/png")
             elif address.path == "/convergence.csv":

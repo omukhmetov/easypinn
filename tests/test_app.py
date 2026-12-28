@@ -214,6 +214,26 @@ def test_rising_fluid_on_the_page(page):
     assert page.server.workshop._problem(order)._rest == 21.5
 
 
+def test_heating_over_time_on_the_page(page):
+    example, order = page.order("heating", "solid", timed=True)
+    assert example["timed"] and not page.post("/example", task="solid")["timed"]
+    order["settings"] |= {"moments": "4", "newton_steps": "3"}
+    assert page.server.workshop._problem(order).time == 3600
+    job = page.post("/solve", order)["job"]
+    report = page.finish(job)
+    assert report["state"] == "done", report["message"]
+    assert report["time"] == 3600
+    for given in ({"view": "map", "t": "60"}, {"view": "over_time", "x": "0,3", "y": "0.5"}, {"view": "arrows", "t": "3600"}):
+        assert page.get("/result.png", job=job, **given).startswith(b"\x89PNG")
+    assert page.get("/film.gif", job=job, view="map").startswith(b"GIF")
+    place = {"x": "0.3", "y": "0.5"}
+    assert page.post("/value", {**place, "t": "0"}, job=job)["values"] == {"temperature": pytest.approx(20)}
+    assert page.post("/value", {**place, "until": "1000"}, job=job) == {"until": None}
+    assert page.get("/answer.csv", job=job).startswith(b"x,y,t,u")
+    # In a steady state the same fields are not looked at.
+    assert not page.server.workshop._problem(order | {"timed": False}).time_dependent
+
+
 def test_solid_flow_on_the_page(page, monkeypatch):
     monkeypatch.setattr("easypinn.solid_flow._REFINED", 0)  # one classical answer is enough here
     example, order = page.order("solid_flow", task="flow")

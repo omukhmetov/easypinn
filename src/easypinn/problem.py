@@ -36,6 +36,8 @@ class Problem:
     _quality = None  # usual settings, if not the common ones
     _unknowns = 0  # numbers to find from measurements
     _rise = 0.5  # during this part of Newton's steps the movement of the fluid is switched on
+    _outputs = 1  # of the network
+    time_dependent = False
     _begin = None  # sets the first weights of the network in a special way
     _found_error = 0.0  # how far the found number is from the classical estimate
 
@@ -54,12 +56,13 @@ class Problem:
         outline_weight: how much more the conditions count than the equation;
         equation_weight: multiplies the usual weight of the equation, 1 changes nothing;
         layout ("auto", "even", "grid", "walls"), near, zone and zone_share: how the
-        points are placed, see show_points() and placing.py.
+        points are placed, see show_points() and placing.py. For shapes over time also
+        moments: at how many of them the balance of heat is looked at together.
         """
         settings, extra = self._read_settings(quality, network_settings)
         if not quiet:
             print(self._announce(settings), flush=True)
-        network = train(partial(self._make_residual, **extra), settings, seed, self._waviness,
+        network = train(partial(self._make_residual, **extra), settings, seed, self._waviness, self._outputs,
                         unknowns=self._unknowns, begin=self._begin, rise=self._rise)
         self = self._settle(network)
 
@@ -68,7 +71,7 @@ class Problem:
 
         *places, reference = self._reference()
         draft = self._result_type(self, function, 0.0)
-        error = max(relative_error(draft._evaluate(*places), reference), self._found_error)
+        error = max(self._miss(draft._evaluate(*places), reference), self._found_error)
         result = self._result_type(self, function, error)
         result.history = {self._networks[-1]: network.history}
         if not quiet:
@@ -76,6 +79,10 @@ class Problem:
             for note in self._notes() + result.stops():
                 print(note)
         return result
+
+    def _miss(self, values, reference):
+        """The error of the answer, a fraction."""
+        return relative_error(values, reference)
 
     def _notes(self):
         """What the user must know about the answer besides its error."""

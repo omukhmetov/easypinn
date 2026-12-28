@@ -117,6 +117,20 @@ def test_heat_through_a_cube(write, conditions):
     assert result.at(x=0.5, y=0.3, z=0.25) == pytest.approx(40, abs=0.5)
 
 
+@pytest.mark.parametrize("count", [5, 7])
+def test_check_is_right_for_points_on_an_even_grid(tmp_path, count):
+    """Such a grid gives many completely flat cells between the points."""
+    line = np.linspace(0, 1, count)
+    places = np.stack(np.meshgrid(line, line, line, indexing="ij"), -1).reshape(-1, 3)
+    on_side = ((places == 0) | (places == 1)).any(1)
+    names = np.where(places[:, 2] == 0, "hot", np.where(places[:, 2] == 1, "cold", np.where(on_side, "side", "")))
+    save(tmp_path / "cube.csv", ["x", "y", "z", "group"], [[*place, name] for place, name in zip(places, names)])
+    problem = PoissonShape(tmp_path / "cube.csv", {"hot": 100, "cold": 0, "side": Flux(0)})
+    _, _, z, u = problem._reference()
+    assert relative_error(u, 100 * (1 - z)) < 0.01
+    assert problem._reference_doubt < 0.01
+
+
 def test_flux_and_conductivity_in_a_cube(write):
     # 500 enters through the top of a material with conductivity 50: slope 10.
     problem = PoissonShape(write(cube()), {"bottom": 20, "top": Flux(500), "sides": Flux(0)}, conductivity=50)

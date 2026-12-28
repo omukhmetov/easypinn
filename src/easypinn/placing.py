@@ -97,6 +97,20 @@ class Placing:
         self._nodes, self._cells, self._total = nodes, cells, np.cumsum(chance)
         self._chance = chance / chance.sum()
 
+    def cut(self):
+        """Cut the cells into small ones without changing where the points go; return their middles and sizes."""
+        if self.layout != "auto" or self._zone is not None:
+            return None, None  # the user has decided where the points go
+        density = self._chance / np.maximum(measures(self._nodes, self._cells), 1e-300)
+        while len(self._cells) < _FINE:
+            before = len(self._cells)
+            self._nodes, self._cells, _ = refine(self._nodes, self._cells)
+            density = np.tile(density, len(self._cells) // before)
+        sizes = measures(self._nodes, self._cells)
+        self._chance = density * sizes / (density @ sizes)
+        self._total = np.cumsum(self._chance)
+        return self._nodes[self._cells].mean(1), sizes
+
     def lean(self, need, share):
         """Send this share of the points where `need`, a number for each cell, is large.
 

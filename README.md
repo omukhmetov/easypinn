@@ -37,6 +37,7 @@ The page is in English and Russian; the switch is at the top.
 | Heating and cooling of a rod | `Heat1D` | u_t = diffusivity · u_xx |
 | Steady temperature of a plate | `Poisson2D` | −conductivity · (u_xx + u_yy) = source |
 | The same on any shape from a CSV file, flat or 3D | `PoissonShape` | −conductivity · (u_xx + u_yy + u_zz) = source |
+| How such a shape heats up and cools down | `PoissonShape` with `time` | density · heat_capacity · u_t = conductivity · (u_xx + u_yy + u_zz) + source |
 | Fluid flow and the heat in it, on any shape from a CSV file, flat or 3D | `FlowShape` | the Navier–Stokes equations |
 | Warm fluid that rises by itself (natural convection), flat | `FlowShape` with `expansion` | the same with the lift of warm fluid |
 
@@ -89,6 +90,40 @@ For the shape to be recognized correctly:
 - A 3D shape needs points inside, or columns `nx, ny, nz` with the outward direction at the points of the surface.
 - A point on an edge may be written twice, once for each group.
 - A curved surface is treated as flat faces between the points, so more points give a more accurate answer.
+
+## Heating and cooling over time
+
+Without `time` the library finds the steady temperature, the one that is left after a long wait. Give `time` and `initial`, and it finds
+how the part gets there. `density` and `heat_capacity` tell how much heat the material stores. A steel plate with a hot hole for one hour:
+
+```python
+from easypinn import PoissonShape, make_template
+
+make_template("part", dimensions=2)
+
+problem = PoissonShape("part/points.csv", "part/conditions.csv", conductivity=50, density=7800, heat_capacity=480,
+                       time=3600, initial=20)
+result = problem.solve()
+
+result.at(1.2, 0.5, t=600)             # the temperature after 10 minutes; without t at the end
+result.time_until(40, 1.2, 0.5)        # when it first reaches 40 degrees there, None if never
+result.plot(t=600)                     # a picture of one moment, any kind of picture
+result.plot_over_time([(1.2, 0.5)])    # a graph over time, for one place or several
+result.animate("heating.gif")          # the whole hour as a short film
+result.save_csv("answer.csv")          # 11 moments; t=600 saves one
+```
+
+On the page choose "Over time" in the step with the material, or press "Example: a plate heats up for an hour". Under the picture there is a slider for the
+moment.
+
+- `initial` is a number, or a formula like `"20 + 5*x"`. `time` is in seconds if the other numbers are in SI units.
+- The temperatures and fluxes from `conditions.csv` act suddenly from the first moment and stay the same afterwards. If the outline has another
+  temperature than the part at the start, the jump is real: heat enters very fast at first.
+- A shape on which only fluxes are given is allowed here, because the start fixes the level of the temperature.
+- One network sees the place and the logarithm of time, and gets a textbook hint: how heat enters a thick wall. The balance of heat
+  is checked at 16 moments together in a flat shape and at 10 in a solid; `moments=24` changes that. Each needs at least 10 points.
+- The start holds exactly, so it has no weight among the settings.
+- Not together with `velocity` or `sensors`, and flows do not change with time yet.
 
 ## Heat in a flow
 
@@ -325,6 +360,7 @@ problem.solve(layers=4, neurons=50, points=3000, newton_steps=100, activation="t
 | `learning_rate` | learning rate of Adam, usually 0.005 |
 | `activation` | activation function: `"tanh"` as usual, `"sin"`, `"swish"` |
 | `outline_weight` | how many times more the conditions on the outline count than the equation, only for a shape from a CSV file |
+| `moments` | how many moments are looked at together, only with `time` |
 | `equation_weight` | how many times the usual weight of the equation (balance of heat or forces) is taken, usually 1 |
 | `passes_weight`, `outlet_weight` | the same for the amount of fluid that gets through the outline, and for the condition where it leaves; only `FlowShape` |
 | `device` | where to train: `"cpu"`, the processor, as usual, or `"gpu"`, an NVIDIA graphics card; only for a shape from a CSV file without sensors |
@@ -415,7 +451,9 @@ What does not work well yet:
   or viscosity one can be found.
 - Warm fluid that rises: a strong flow back into the shape through an opening, for example a slow hot stream that ends in cool air
   (velocity 18% off), and Rayleigh numbers above a million. A flow that is never steady is not computed.
-- Flows that change with time, and heating over time on a shape from a CSV file.
+- Flows that change with time.
+- Heating over a very short time, when heat gets only a few millimeters into a large part: the points in the file have to be closer
+  than that near the outline. The reference calculation needs them too; if it is itself in doubt, the result says by how much.
 - 3D flows with sharp edges and few points in the file. Where a moving lid meets a wall at rest, the error of the pressure stays above 5% (see the table).
   In 3D the library does not check whether a small push would make the flow swing; above a Reynolds number of about 100 it says so.
 - Heat in thin 3D parts with a strong heat flux on a small spot: a few percent (see the table).
@@ -436,6 +474,29 @@ with a balance of heat in small cells and Newton steps:
 
 A calculation takes 2 to 4 times longer than before. Between two groups with different given temperatures the temperature now
 changes evenly from one point to the next; before, the reference calculation took that short piece of the outline as insulated.
+
+### What was checked for heating over time
+
+`normal` mode, one calculation each. The answer is compared at 13 moments, from 1% of the time to its end, and the worst of them counts.
+The last column is the error at the end. Taken as a share of how much the temperature varies at all:
+
+| Case | Worst moment, % | At the end, % |
+| --- | --- | --- |
+| Steel plate with a hot hole, the template, one hour | 0.8 | 0.7 |
+| The same in `fast` mode, 21 s | 1.6 | 1.6 |
+| Square at 1 whose whole outline is suddenly at 0 | 0.8 | 0.5 |
+| Square heated by a flux through one side | 0.3 | 0.3 |
+| Square with a heat source inside | 1.2 | 0.5 |
+| Square that starts with a wave of three hot and cold spots | 3.3 | 1.6 |
+| 3D steel block with a hole, the template, one hour | 7.6 | 1.7 |
+
+The last case shows the limit. After 36 seconds heat has come 4 cm into the block, but the points in the file are 8 cm apart, too far even for
+the reference calculation: the result says that it can be off by several percent itself. From 6 minutes on the error is below 3%. When only the start is
+inaccurate, the result says from which moment on it is better.
+For a cube with an exact solution, the network was closer to it than the reference: 0.5 to 1.2% off.
+
+Flat shapes took about 2 minutes, the block 6 minutes (4 calculations at the same time on a processor with 4 cores).
+Steady solids now train about twice as fast as before, with the same answers.
 
 ### What was checked for flows
 

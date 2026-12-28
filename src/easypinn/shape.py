@@ -133,6 +133,11 @@ class PoissonShape(PointsInside, Problem):
     sensors: name of a CSV file with measured temperatures (x, y[, z], temperature).
         With it one number may be unknown: write "?" for the conductivity or for the
         flux of one group, and solve() finds it. See found, margin on the result.
+    time: with it the temperature is found from the start until then, not the steady
+        state: how the shape heats up or cools down. In seconds, if the rest is in SI units.
+        density and heat_capacity of the material then matter. Values on the outline
+        hold from the first moment on. See HeatingResult for what can be asked for.
+    initial: the temperature at the start, a number or a string with x, y (and z).
     """
 
     _hints = ("hint_smoother",)
@@ -145,7 +150,15 @@ class PoissonShape(PointsInside, Problem):
     found = None  # the number found from the sensors
 
     def __init__(self, geometry, boundary=None, source=0, conductivity=1, velocity=None,
-                 density=1, heat_capacity=1, sensors=None):
+                 density=1, heat_capacity=1, sensors=None, time=None, initial=None):
+        self.time = None if time is None else number("time", time, positive=True)
+        if time is None and initial is not None:
+            fail("initial_needs_time")
+        if time is not None:
+            if initial is None:
+                fail("need_initial")
+            if velocity is not None or sensors is not None:
+                fail("time_alone")
         self.geometry = shape = geometry if isinstance(geometry, Geometry) else Geometry(geometry)
         # Each axis is stretched to its own extent; long shapes get livelier inputs.
         self._extent = np.ptp(shape.nodes, axis=0)
@@ -176,7 +189,7 @@ class PoissonShape(PointsInside, Problem):
 
         self._origin = shape.nodes.min(0)
         heating = require_finite("source", self._source(*_tensor(shape.nodes.T))) / self.conductivity
-        fixed = np.array(list(self._fixed.values()))
+        fixed = np.array(list(self._fixed.values()) or [0.0])
         # Rough size of the answer: values on the outline, source and flux.
         volume = mesh.measures(shape.nodes, shape.cells).sum()
         thickness = shape.dimensions * volume / mesh.face_sizes(shape.nodes, shape.faces).sum()
@@ -197,6 +210,11 @@ class PoissonShape(PointsInside, Problem):
             # Here the network looks at single points, with the optimizers that also find the number.
             self._unknowns, self._quality, self._follow = 1, None, 0.0
             self._extra_settings = self._extra_settings | {"outline_weight": SENSOR_OUTLINE, "sensor_weight": SENSOR_WEIGHT}
+        if time is not None:
+            from .heating import HeatingShape
+
+            self.__class__ = HeatingShape
+            self._over_time(initial)
 
     def _first_guess(self, rise, spread):
         """Where the search starts: the conductivity that gives a temperature rise of the measured size."""
@@ -293,6 +311,8 @@ class PoissonShape(PointsInside, Problem):
     def _rise_from_flux(self, section):
         """Roughly how much hotter the fluxes make the shape. section: its usual cross-section."""
         shape, rise = self.geometry, 0.0
+        if not self._fixed:
+            return rise
         cold = cKDTree(shape.nodes[list(self._fixed)])
         for faces, flux in self._fluxes:
             if np.any(flux):
@@ -336,7 +356,7 @@ class PoissonShape(PointsInside, Problem):
         for group in self._value_groups:
             for member, value in group.items():
                 self._fixed.setdefault(member, value)
-        if not self._fixed:
+        if not self._fixed and self.time is None:
             fail("only_flux")
         # Corners to which two groups give different values: the answer has no value there.
         self._torn = [
@@ -572,7 +592,7 @@ class PoissonShape(PointsInside, Problem):
             """What flows through each cell along each axis, and what is lost there."""
             cut = balance.cuts[piece]
             at = slice(at_once * cut[0], at_once * (cut[-1] + 1))
-            slopes = network.with_second_derivatives(*spots[:, at])[1][:axes, :, 0]
+            slopes = network.with_slopes(*spots[:, at])[1][:, :, 0]
             slopes = [slopes[k] * ratio[k] + known[k, at] for k in range(axes)]
             lost = share * sum(speed[at] * slope for speed, slope in zip(drift, slopes)) - appears[at]
             return torch.stack([*slopes, lost]).unflatten(1, (-1, at_once)).mean(2)
@@ -584,7 +604,7 @@ class PoissonShape(PointsInside, Problem):
         wanted = (_tensor(wanted) - self._middle) / self._scale
 
         def given(network, share, piece):
-            now = network.with_second_derivatives(*fixed)[0][:, 0]
+            now = network.with_slopes(*fixed)[0][:, 0]
             return outline_weight * (now - wanted)[None] / math.sqrt(len(wanted))
 
         load = np.zeros(len(cells.nodes))
@@ -694,14 +714,30 @@ class PoissonShape(PointsInside, Problem):
         def source(places):
             return self._source(*_tensor(places.T)).numpy() / self.conductivity
 
+        fine = None
+        for nodes, cells, fixed, fluxes in self._levels():
+            coarse, fine = fine, mesh.finite_elements(nodes, cells, source, fixed, fluxes, self._reference_drift(nodes))
+        used = np.setdiff1d(np.unique(cells), self._torn)
+        spread = np.std(fine[used]) or np.abs(fine).max() or 1.0
+        self._reference_doubt = self._mean_change(coarse, fine) / spread / 3
+        self._finest = nodes, cells, fine
+        return *nodes[used].T, fine[used]
+
+    def _mean_change(self, coarse, fine):
+        """How much the last refinement has changed the answer at the nodes known before."""
+        change = fine[..., : coarse.shape[-1]] - coarse
+        change[..., self._torn] = 0
+        return np.sqrt((change**2).mean(-1))
+
+    def _levels(self):
+        """The nodes, cells, given temperatures and fluxes on the cells between the points, then refined."""
         nodes, cells = self.geometry.nodes, self.geometry.cells
         fixed, fluxes, held = dict(self._fixed), self._fluxes, self._group_faces
         groups = [dict(group) for group in self._value_groups]
-        coarse = None
-        fine = mesh.finite_elements(nodes, cells, source, fixed, fluxes, self._reference_drift(nodes))
+        yield nodes, cells, fixed, fluxes
         limit = 60000 if self.geometry.dimensions == 2 else 150000
-        for _ in range(self._refinements):
-            if coarse is not None and len(cells) * 2**self.geometry.dimensions > limit:
+        for level in range(self._refinements):
+            if level and len(cells) * 2**self.geometry.dimensions > limit:
                 break
             count = len(nodes)
             nodes, cells, pairs = mesh.refine(nodes, cells)
@@ -719,15 +755,7 @@ class PoissonShape(PointsInside, Problem):
             held = finer
             parts = 2 ** (self.geometry.dimensions - 1)
             fluxes = [(mesh.refine_faces(faces, numbers), np.repeat(q, parts)) for faces, q in fluxes]
-            coarse = fine
-            fine = mesh.finite_elements(nodes, cells, source, fixed, fluxes, self._reference_drift(nodes))
-        change = fine[: len(coarse)] - coarse
-        change[self._torn] = 0
-        spread = np.std(fine) or np.abs(fine).max() or 1.0
-        self._reference_doubt = float(np.sqrt(np.mean(change**2)) / spread / 3)
-        used = np.setdiff1d(np.unique(cells), self._torn)
-        self._finest = nodes, cells, fine
-        return *nodes[used].T, fine[used]
+            yield nodes, cells, fixed, fluxes
 
 
 def _tensor(array):

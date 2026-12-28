@@ -206,6 +206,8 @@ COLORS = ("viridis", "turbo", "coolwarm", "gray")
 class FieldResult(Result):
     """An answer on a shape from a CSV file, which can be looked at in many ways."""
 
+    _heading = ""  # what to write above every picture
+
     def _known(self):
         """Names of everything that can be drawn."""
 
@@ -266,6 +268,8 @@ class FieldResult(Result):
                 fail("one_cut")
             figure, axes = drawing.draw_solid(self, names[0], *next(iter(cut.items()), (None, None)), look)
         for place, name in zip(axes, names):
+            if self._heading:
+                place.set_title("\n".join(filter(None, (self._heading and self._heading + (f" {text('unit_time')}" if units else ""), place.get_title()))))
             words, color = self._warning(name)
             if words:
                 before = place.get_title()
@@ -353,6 +357,95 @@ class ShapeResult(FieldResult):
         shape = self.problem.geometry
         table = np.column_stack([shape.points, self._evaluate(*shape.points.T)])
         np.savetxt(file, table, delimiter=",", header=",".join([*shape.axes, "u"]), comments="", fmt="%.8g")
+
+
+class HeatingResult(ShapeResult):
+    """How the temperature of a flat or solid shape changes with time.
+
+    moment(t) gives the answer at one moment, which can do all that the answer of a
+    steady state can. The largest error among all checked moments is `error`.
+    """
+
+    _limits = None
+
+    def _moment(self, t):
+        end = self.problem.time
+        return end if t is None else _inside("t", t, end)
+
+    def moment(self, t):
+        """The answer at one moment."""
+        t = self._moment(t)
+        found = ShapeResult(self.problem, lambda *place: self._function(*place, torch.full_like(place[0], t)), self.error)
+        found.history, found._heading = self.history, f"t = {t:.4g}"
+        return found
+
+    def at(self, x, y, z=None, t=None):
+        """Temperature at one point and moment, by default the last one. z is needed for solid shapes."""
+        return self.moment(t).at(x, y, z)
+
+    def over_time(self, x, y, z=None, moments=201):
+        """Moments and the temperatures at one point, two arrays."""
+        self.at(x, y, z)  # says what is wrong with the point, if anything
+        t = self.problem.time * np.linspace(0, 1, moments) ** 2  # closer at the start, where changes are fast
+        place = (x, y) if z is None else (x, y, z)
+        return t, self._evaluate(*place, t)
+
+    def time_until(self, temperature, x, y, z=None):
+        """When the temperature is first reached at a point, or None if that does not happen until the end."""
+        temperature = number("temperature", temperature)
+        _, last = self.over_time(x, y, z, 2)
+        # Closer moments at the start, where the changes are fast.
+        end = self.problem.time
+        t = np.append(0, np.unique(np.concatenate([np.geomspace(1e-5 * end, end, 1000), np.linspace(1e-3 * end, end, 1000)])))
+        u = self._evaluate(*((x, y) if z is None else (x, y, z)), t) - temperature
+        if u[0] == 0:
+            return 0.0
+        crossed = np.flatnonzero(u[1:] * u[0] <= 0)
+        if not len(crossed):
+            return None
+        k = crossed[0]
+        return float(t[k] + (t[k + 1] - t[k]) * u[k] / (u[k] - u[k + 1]))
+
+    def plot(self, save=None, t=None, **look):
+        """Draw the temperature at one moment, by default the last. For the rest see plot() of a steady state."""
+        return self.moment(t).plot(save, **look)
+
+    def plot_over_time(self, places, save=None, units=False):
+        """A graph of the temperature over time at one place or several: [(x, y), (x, y)]."""
+        from .drawing import draw_over_time
+
+        places = [places] if np.ndim(places[0]) == 0 else list(places)
+        return draw_over_time(self, places, save, units)
+
+    def limits(self):
+        """The lowest and the highest temperature from the start to the end."""
+        if self._limits:
+            return self._limits
+        shape = self.problem.geometry
+        end = self.problem.time
+        t = np.append(0, np.geomspace(1e-3 * end, end, 12))[:, None]
+        u = self._evaluate(*(line[None] for line in shape.nodes[np.unique(shape.cells)].T), t)
+        self._limits = float(u.min()), float(u.max())
+        return self._limits
+
+    def animate(self, save, frames=40, **look):
+        """Write a moving picture of how the temperature changes to a file such as "heating.gif". look: as for plot()."""
+        from .drawing import animate_shape
+
+        if look.get("what", "temperature") == "temperature":
+            low, high = self.limits()
+            look = {"low": low, "high": high} | look
+        animate_shape(self, save, frames, look)
+
+    def save_csv(self, file, t=None):
+        """Write the coordinates and u for every point of the original cloud, at one moment or at eleven."""
+        shape = self.problem.geometry
+        if t is not None:
+            return self.moment(t).save_csv(file)
+        moments = np.linspace(0, self.problem.time, 11)
+        u = self._evaluate(*(line[None] for line in shape.points.T), moments[:, None])
+        table = np.column_stack([np.tile(shape.points, (11, 1)), np.repeat(moments, len(shape.points)), u.ravel()])
+        np.savetxt(file, table, delimiter=",", header=",".join([*shape.axes, "t", "u"]), comments="", fmt="%.8g")
 
 
 class FlowResult(FieldResult):

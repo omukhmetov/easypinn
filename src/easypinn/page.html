@@ -82,6 +82,9 @@ summary small:empty { display: none; }
 .patterns label:has(:checked) { border-color: var(--act); background: #f1eff8; }
 .patterns label:has(:focus-visible) { outline: 3px solid #21918c; outline-offset: 2px; }
 .patterns input { position: absolute; opacity: 0; }
+.modes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; } .modes label { display: flex; align-items: baseline; border: 1.5px solid var(--line); border-radius: 6px; padding: 8px 10px; cursor: pointer; font-size: 15px; background: #fff; }
+.modes label:has(:checked) { border-color: var(--act); background: #f1eff8; } .modes label:has(:focus-visible) { outline: 3px solid #21918c; outline-offset: 2px; } .modes input { margin: 0 7px 0 0; flex: none; accent-color: var(--act); }
+#mode_line { margin-bottom: 12px; } #time_line b { display: inline-block; min-width: 74px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .patterns svg { display: block; width: 100%; height: 54px; margin-bottom: 5px; }
 .limits { display: grid; grid-template-columns: 18px 1fr 22px 1fr 18px; gap: 6px; align-items: baseline; margin-bottom: 6px; }
 #bottom { border-top: 1px solid var(--line); padding: 13px 20px 15px; background: var(--panel); }
@@ -169,6 +172,7 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; overf
           <button type="button" id="example" data-t="example"></button>
           <button type="button" id="solid_example" data-t="solid_example" hidden></button>
           <button type="button" id="convection_example" data-t="convection_example" hidden></button>
+          <button type="button" id="heating_example" data-t="heating_example" hidden></button>
         </div>
         <p class="note" data-t="shape_note"></p>
         <p class="note"><span data-t="samples"></span> <a id="sample_points" download="points.csv">points.csv</a>, <a id="sample_conditions" download="conditions.csv">conditions.csv</a></p>
@@ -196,7 +200,7 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; overf
     </details>
     <details name="step" id="s_numbers">
       <summary><span class="mark">4</span><span><b id="numbers_title"></b><small></small></span></summary>
-      <div class="inside"><div class="fields" id="numbers"></div><p class="note" style="margin-top:11px" data-t="units"></p></div>
+      <div class="inside"><div id="mode_line"><div class="modes" id="modes" role="radiogroup"></div><p class="note" id="mode_note" data-t="time_note"></p></div><div class="fields" id="numbers"></div><p class="note" style="margin-top:11px" data-t="units"></p></div>
     </details>
     <div class="optional" data-t="optional"></div>
     <details name="step" id="measured" class="extra">
@@ -255,6 +259,8 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; overf
       <label id="wall_line"><span data-t="wall_group"></span> <select id="wall"></select></label>
       <span id="cut_line"><label><span class="unit" data-t="cut"></span> <select id="axis"></select></label> <input type="range" id="cut" min="0" max="100" value="50"> <span id="cut_words"></span></span>
       <span id="line_line" class="place"></span>
+      <span id="spot_line" class="place"></span>
+      <span id="time_line"><button type="button" id="play" data-t="play"></button> <label><span class="unit" data-t="moment"></span> <input type="range" id="moment" min="0" max="100" step="1" value="100"></label> <b id="moment_words"></b></span>
       <details id="looks"><summary data-t="looks"></summary><div>
         <label id="colors_line"><span data-t="colors"></span> <select id="colors"></select></label>
         <label id="levels_line"><span data-t="levels"></span> <input type="text" id="levels" class="short" inputmode="numeric"></label>
@@ -279,7 +285,8 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; overf
     </div>
     <div class="tools" id="after">
       <span><span class="place" id="place"></span><button type="button" id="ask" data-t="ask"></button></span>
-      <span class="row" style="margin:0"><button type="button" id="save_picture" data-t="save_picture"></button><button type="button" id="save_answer" data-t="save_answer"></button></span>
+      <span id="until_line" class="place"><label><span data-t="until"></span> <input type="text" id="until"></label> °C <button type="button" id="ask_until" data-t="ask_until"></button></span>
+      <span class="row" style="margin:0"><button type="button" id="save_picture" data-t="save_picture"></button><button type="button" id="save_answer" data-t="save_answer"></button><button type="button" id="save_film" data-t="save_film"></button></span>
     </div>
     <output id="told"></output>
   </div>
@@ -290,11 +297,11 @@ const START = /*START*/null;
 const WORDS = {
   ru: {
     about: "Расчёт теплопередачи и течений без кода. Файлы остаются на этом компьютере.", other: "English",
-    task: "Что посчитать?", solid: "Тепло в детали", solid_note: "Установившаяся температура твёрдого тела, плоского или объёмного",
+    task: "Что посчитать?", solid: "Тепло в детали", solid_note: "Температура твёрдого тела, плоского или объёмного: установившаяся или во времени",
     carried: "Тепло в потоке с известной скоростью", carried_note: "Скорость жидкости вы задаёте сами",
     flow: "Течение и тепло", flow_note: "Программа сама найдёт скорость, давление и температуру. Плоская или объёмная форма, установившееся течение",
     shape: "Форма", shape_note: "Файл CSV со столбцами x, y, group (и z для объёмной формы), координаты в метрах. У точек на границе имя группы, у точек внутри пусто.",
-    load_points: "Загрузить points.csv", example: "Открыть готовый пример", solid_example: "Объёмный пример", samples: "Образцы файлов для Excel:",
+    load_points: "Загрузить points.csv", example: "Открыть готовый пример", solid_example: "Объёмный пример", heating_example: "Пример: нагрев плиты за час", steady: "Установившийся режим", over_time: "Во времени", time_note: "Температуры и потоки на границе действуют с первого мгновения и дальше не меняются. Ответ показывает, как деталь нагревается или остывает.", initial: "Начальная температура", time: "Сколько времени считать", u_initial: "°C", t_s: "с", t_min: "мин", t_h: "ч", moments: "Моменты времени", moment: "Момент", play: "Показать по времени", pause: "Остановить показ", until: "Когда станет", ask_until: "Узнать", reached: t => `Впервые станет такой через ${t}.`, not_reached: "До конца расчёта такой температуры здесь не будет.", save_film: "Скачать анимацию (GIF)", v_over_time: "График по времени", at_place: "В точке", samples: "Образцы файлов для Excel:",
     rises: "Тёплая жидкость поднимается сама (естественная конвекция)", rises_note: "Сила тяжести направлена вниз по y. «Открыто» означает проём: там жидкость может и войти, и выйти. Пока только плоские формы и установившееся течение.", opening: "открыто", convection_example: "Пример: горячая труба в коробке",
     expansion: "Тепловое расширение", gravity: "Сила тяжести", outside_temperature: "Температура снаружи", u_expansion: "1/К", u_gravity: "м/с²", u_outside_temperature: "°C", as_entering: "как у входящей", by_heating: "по нагреву", rayleigh: r => `Число Рэлея: ${r}.`, r_warmth: "температура на границе", r_leaves_warm: "температура в проёмах",
     edges: "Условия на границе", with_heat: "Считать и температуру", group: "Группа", kind: "Условие", value: "Значение",
@@ -353,11 +360,11 @@ const WORDS = {
   },
   en: {
     about: "Heat transfer and flow without code. Your files stay on this computer.", other: "Русский",
-    task: "What to compute?", solid: "Heat in a part", solid_note: "Steady temperature of a solid body, flat or 3D",
+    task: "What to compute?", solid: "Heat in a part", solid_note: "Temperature of a solid body, flat or 3D: steady or over time",
     carried: "Heat in a flow of known speed", carried_note: "You give the speed of the fluid",
     flow: "Flow and heat", flow_note: "Speed, pressure and temperature are found for you. A flat or 3D shape, steady flow",
     shape: "Shape", shape_note: "A CSV file with columns x, y, group (and z for a 3D shape), coordinates in meters. Points on the outline have a group name; for points inside it is empty.",
-    load_points: "Load points.csv", example: "Open a ready example", solid_example: "3D example", samples: "Sample files for Excel:",
+    load_points: "Load points.csv", example: "Open a ready example", solid_example: "3D example", heating_example: "Example: a plate heats up for an hour", steady: "Steady state", over_time: "Over time", time_note: "Temperatures and fluxes on the outline hold from the first moment on and do not change. The answer shows how the part heats up or cools down.", initial: "Temperature at the start", time: "How long to compute", u_initial: "°C", t_s: "s", t_min: "min", t_h: "h", moments: "Moments in time", moment: "Moment", play: "Play", pause: "Pause", until: "When does it reach", ask_until: "Find out", reached: t => `It is first reached after ${t}.`, not_reached: "This temperature is not reached here before the end.", save_film: "Download the animation (GIF)", v_over_time: "Graph over time", at_place: "At", samples: "Sample files for Excel:",
     rises: "Warm fluid rises by itself (natural convection)", rises_note: "Gravity points down, against y. An opening lets the fluid both in and out. Flat shapes and steady flow only, so far.", opening: "open", convection_example: "Example: hot pipe in a box",
     expansion: "Thermal expansion", gravity: "Gravity", outside_temperature: "Temperature outside", u_expansion: "1/K", u_gravity: "m/s²", u_outside_temperature: "°C", as_entering: "as entering", by_heating: "by heating", rayleigh: r => `Rayleigh number: ${r}.`, r_warmth: "temperature on the outline", r_leaves_warm: "temperature at the openings",
     edges: "Conditions on the outline", with_heat: "Compute the temperature too", group: "Group", kind: "Condition", value: "Value",
@@ -422,11 +429,14 @@ const HEAT_NETWORK = ["layers", "neurons", "newton_steps", "points", "adam_steps
 const NETWORK = ["layers", "neurons", "adam_steps", "lbfgs_steps", "learning_rate", "activation", "outline_weight", "equation_weight"];
 const rising = () => task == "flow" && $("heat").checked && $("rises").checked && shape?.axes.length != 3;  // warm fluid moves by itself
 const open = () => shape?.groups.some(({ name }) => chosen[name]?.motion?.kind == "outlet");
-const seeking = () => !!sensors && task != "flow";  // a number is looked for from the sensors
+let overTime = false, unit = "min";  // whether the task "solid" is computed over time, and in what time is typed
+const UNITS = { s: 1, min: 60, h: 3600 };
+const timed = () => task == "solid" && overTime;
+const seeking = () => !!sensors && task != "flow" && !timed();  // a number is looked for from the sensors
 const usualFor = kind => START.usual[(kind && shape?.axes.length == 3 ? "solid_" : "") + kind + "quality"][$("quality").value];
 const devices = () => seeking() ? [] : ["device"];  // that search always runs on the processor
-const usualKind = () => task == "flow" ? "flow_" : seeking() ? "" : "heat_";
-const shown = () => seeking() ? NETWORK : ["layers", "neurons", "newton_steps", ...NETWORK.slice(2), ...(task == "flow" ? ["passes_weight", "outlet_weight"] : [])];
+const usualKind = () => task == "flow" ? "flow_" : timed() ? "heating_" : seeking() ? "" : "heat_";
+const shown = () => seeking() ? NETWORK : ["layers", "neurons", "newton_steps", ...(timed() ? ["moments"] : []), ...NETWORK.slice(2), ...(task == "flow" ? ["passes_weight", "outlet_weight"] : [])];
 const MOTION = () => ["wall", "speed", "outlet", ...shape.axes.map(axis => "velocity_" + axis)], HEAT = ["temperature", "flux", "insulated"];
 const SILENT = ["wall", "outlet", "insulated", "in_file", ""];
 let language = (localStorage.getItem("easypinn-language") || (navigator.language.startsWith("ru") ? "ru" : "en"));
@@ -475,7 +485,7 @@ function show(next = mode) {
   if (!shape) return;
   if (mode == "convergence") { picture++; $("picture").hidden = $("empty").hidden = true; drawCurves(); }
   if (mode == "shape") setPicture("/shape.png", { shape: shape.shape }, T("p_shape"));
-  if (mode == "points") setPicture("/places.png", { shape: shape.shape, task, sensors: seeking() ? "1" : "", quality: $("quality").value, count: net.points || "", seed: net.seed || "", placing: JSON.stringify(placed()) }, T("p_points"));
+  if (mode == "points") setPicture("/places.png", { shape: shape.shape, task, sensors: seeking() ? "1" : "", timed: timed() ? "1" : "", quality: $("quality").value, count: net.points || "", seed: net.seed || "", placing: JSON.stringify(placed()) }, T("p_points"));
   if (result) showResult();
 }
 let soon = 0;
@@ -531,7 +541,7 @@ function drawSummaries() {
   }
   say("s_edges", shape ? T("s_groups", shape.groups.length, left) : "", !!shape && !left);
   const empty = [...$("numbers").querySelectorAll("input")].filter(box => !box.value.trim() && !box.placeholder).length;
-  const values = [...$("numbers").querySelectorAll("input")].filter(box => box.value.trim()).map(box => `${box.value.replace(".", language == "ru" ? "," : ".")} ${T("u_" + (box.name.startsWith("velocity_") ? "speed" : box.name))}`);
+  const values = [...$("numbers").querySelectorAll("input")].filter(box => box.value.trim()).map(box => `${box.value.replace(".", language == "ru" ? "," : ".")} ${box.name == "time" ? T("t_" + unit) : T("u_" + (box.name.startsWith("velocity_") ? "speed" : box.name))}`);
   say("s_numbers", empty ? T("s_empty", empty) : values.join(", "), !empty);
   say("measured", sensors ? T("sensor_words", sensors) : T("s_none"), sensors ? "set" : false);
   const own = placing.layout != "auto" || placing.zone || net.points?.trim();
@@ -552,22 +562,28 @@ function drawTask() {
   $("sample_conditions").href = address("/example", { task, file: "conditions.csv" });
   $("sample_sensors").href = address("/example", { task: "sensors", file: "sensors.csv" });
   $("rises_line").hidden = task != "flow" || !$("heat").checked || shape?.axes.length == 3; $("rises_note").hidden = !rising();
-  $("measured").hidden = task == "flow"; $("drop_sensors").hidden = !sensors;
+  $("measured").hidden = task == "flow" || timed(); $("drop_sensors").hidden = !sensors;
   $("numbers_title").textContent = T("numbers_" + task);
   $("heat_line").hidden = task != "flow";
   const warm = task != "flow" || $("heat").checked;
   let names = FIELDS[task].filter(name => warm || !["conductivity", "heat_capacity"].includes(name));
   if (rising()) names = [...names, "expansion", "gravity", ...(open() ? ["outside_temperature"] : [])];
+  $("mode_line").hidden = task != "solid"; $("mode_note").hidden = !timed();
+  $("modes").replaceChildren(...["steady", "over_time"].map(name => el("label", {}, el("input", { type: "radio", name: "mode", value: name, checked: (name == "over_time") == overTime,
+    onchange() { overTime = name == "over_time"; touched(); drawTask(); $("modes").querySelector(":checked").focus(); } }), T(name))));
+  if (timed()) names = ["initial", "time", "conductivity", "density", "heat_capacity", "source"];
   if (task == "carried") names = [...names, ...(shape ? shape.axes : ["x", "y"]).map(axis => "velocity_" + axis)];
   $("numbers").replaceChildren(...names.map(name => {
-    const speed = name.startsWith("velocity_"), words = T(speed ? "speed_" + name.slice(-1) : name), unit = T("u_" + (speed ? "speed" : name));
+    const speed = name.startsWith("velocity_"), words = T(speed ? "speed_" + name.slice(-1) : name), words_unit = T("u_" + (speed ? "speed" : name));
     typed[task] ??= {};
     typed[task][name] ??= name == "source" ? "0" : name == "gravity" ? "9.81" : "";
-    return el("label", {}, el("span", {}, words + ", ", el("span", { className: "unit", textContent: unit })),
+    const measure = name == "time" ? el("select", { ariaLabel: T("time"), style: "width:auto;padding:1px 4px", onchange() { unit = this.value; touched(); } }, ...Object.keys(UNITS).map(key => option(key, T("t_" + key), key == unit)))
+      : el("span", { className: "unit", textContent: words_unit });
+    return el("label", {}, el("span", {}, words + ", ", measure),
       el("input", { type: "text", name, placeholder: name == "outside_temperature" ? T("as_entering") : "", value: typed[task][name], oninput() { typed[task][name] = this.value; this.classList.remove("wrong"); touched(); } }));
   }));
   $("second").hidden = task != "flow" || !warm || rising();
-  $("solid_example").hidden = $("convection_example").hidden = task != "flow";
+  $("solid_example").hidden = $("convection_example").hidden = task != "flow"; $("heating_example").hidden = task != "solid";
   $("network_title").textContent = T(task == "flow" && warm && !rising() ? "flow_network" : "network");
   drawNetwork(); drawRows(); drawPlacing(); drawSummaries();
 }
@@ -578,7 +594,7 @@ function drawNetwork() {
       option("", `${T("as_usual")} (${usual.activation})`, !store[name]), ...["tanh", "sin", "swish"].map(a => option(a, a, store[name] == a))));
     if (name == "device") return el("label", { className: "wide" }, words, el("select", { onchange() { store[name] = this.value; touched(); } },
       option("", T("cpu"), !store[name]), Object.assign(option("gpu", START.card ? `${T("gpu")} (${START.card})` : T("gpu_missing"), store[name] == "gpu"), { disabled: !START.card })));
-    const before = name == "outline_weight" ? START.usual.outline_weight[weights] : name == "sensor_weight" ? START.usual.sensor_weight : name == "seed" ? 0 : name.endsWith("_weight") ? 1 : name == "newton_steps" && store == net && rising() ? T("by_heating") : usual[name];
+    const before = name == "outline_weight" ? START.usual.outline_weight[weights] : name == "sensor_weight" ? START.usual.sensor_weight : name == "seed" ? 0 : name == "moments" ? START.usual.moments[shape?.axes.length ?? 2] : name.endsWith("_weight") ? 1 : name == "newton_steps" && store == net && rising() ? T("by_heating") : usual[name];
     return el("label", {}, words, el("input", { type: "text", inputMode: "decimal", placeholder: before, value: store[name] || "", oninput() { store[name] = this.value; touched(); } }));
   }));
   fill($("network"), net, seeking() ? "sensors" : task, [...devices(), ...shown(), ...(seeking() ? ["sensor_weight"] : []), "seed"], usualFor(usualKind()));
@@ -677,9 +693,16 @@ function showResult() {
   if ($("with_points").checked) given.points = "yes";
   if (kind == "wall") given.group = $("wall").value;
   if (kind == "line") for (const box of $("line_line").querySelectorAll("input")) given[box.name] = box.value;
-  if (solid && kind != "line") { given.axis = $("axis").value || answered.thin; given.value = cutPlace(); }
+  if (solid && !["line", "over_time"].includes(kind)) { given.axis = $("axis").value || answered.thin; given.value = cutPlace(); }
+  if (answered.timed) given.t = momentAt();
+  if (kind == "over_time") for (const box of $("spot_line").querySelectorAll("input")) given[box.name] = box.value;
   $("turning").hidden = kind != "solid"; if (kind == "solid") { $("picture").hidden = true; return loadModel(given); }
-  setPicture("/result.png", given, T("p_result"));
+  return setPicture("/result.png", given, T("p_result"));
+}
+const momentAt = () => answered.report.time * $("moment").value / 100;
+function duration(t) {
+  const [size, key] = t >= 3 * 3600 ? [3600, "h"] : t >= 180 ? [60, "min"] : [1, "s"];
+  return `${short(+(t / size).toPrecision(3))} ${T("t_" + key)}`;
 }
 function cutPlace() { const i = answered.shape.axes.indexOf($("axis").value || answered.thin), low = answered.shape.low[i], high = answered.shape.high[i]; return low + (high - low) * (0.01 + 0.0098 * $("cut").value); }
 function refill(list, choices, first) {  // new words, the same choice if it is still there
@@ -690,7 +713,7 @@ function drawView() {
   const { axes, low, high, middle, groups } = answered.shape, solid = axes.length == 3, flow = answered.task == "flow", warm = !flow || answered.heat;
   const sizes = high.map((h, i) => h - low[i]);
   answered.thin = axes[sizes.indexOf(Math.min(...sizes))];
-  refill($("kind"), (solid ? ["solid", "map", "bands", "lines", "line"] : ["map", "bands", "lines", "arrows", "streams", "line", "wall"])
+  refill($("kind"), (solid ? ["solid", "map", "bands", "lines", "line"] : ["map", "bands", "lines", "arrows", "streams", "line", "wall"]).flatMap(kind => kind == "line" && answered.timed ? ["over_time", kind] : [kind])
     .map(kind => [kind, T(kind == "streams" && !flow ? "v_streams_heat" : "v_" + kind)]));
   $("kinds").replaceChildren(...[...$("kind").options].map(({ value, textContent }) => el("button", { type: "button", textContent, ariaPressed: String(value == $("kind").value),
     onclick() { $("kind").value = value; $("kind").onchange(); $("kinds").querySelector("[aria-pressed=true]").focus(); } })));
@@ -701,10 +724,15 @@ function drawView() {
   refill($("axis"), [...axes.map(a => [a, a]), ...(kind == "solid" ? [["", T("no_cut")]] : [])], answered.thin);
   refill($("wall"), groups.map(group => [group.name, group.name]), answered.wall);
   refill($("colors"), ["viridis", "turbo", "coolwarm", "gray"].map(name => [name, T("c_" + name)]));
-  $("what_line").hidden = kind == "arrows";
+  $("what_line").hidden = ["arrows", "over_time"].includes(kind);
+  $("spot_line").hidden = kind != "over_time"; $("looks").hidden = kind == "over_time";
+  $("time_line").hidden = !answered.timed || kind == "over_time"; $("until_line").hidden = $("save_film").hidden = !answered.timed;
+  if (kind == "over_time" || !answered.timed) playing = false;
+  if (kind == "solid" || kind == "over_time") $("save_film").hidden = true;
+  if (answered.timed) $("moment_words").textContent = duration(momentAt());
   $("wall_line").hidden = kind != "wall";
   $("line_line").hidden = kind != "line";
-  $("cut_line").hidden = !solid || kind == "line";
+  $("cut_line").hidden = !solid || ["line", "over_time"].includes(kind);
   $("cut").hidden = $("cut_words").hidden = !$("axis").value;
   $("levels_line").hidden = !["bands", "lines"].includes(kind);
   $("colors_line").hidden = ["line", "wall"].includes(kind);
@@ -716,6 +744,8 @@ function drawView() {
   const boxes = (end, words, side) => [el("span", { className: "note", textContent: T(words) }), ...axes.map((a, i) => el("label", {}, ` ${a} `,
     el("input", { type: "text", name: `${end}_${a}`, onchange: showResult, value: $("line_line").querySelector(`[name=${end}_${a}]`)?.value || short(i == long ? side[i] : middle[i]) }))), " "];
   $("line_line").replaceChildren(...boxes("start", "from", low), ...boxes("end", "to", high), T("u_length"));
+  $("spot_line").replaceChildren(el("span", { className: "note", textContent: T("at_place") }), ...axes.map((a, i) => el("label", {}, ` ${a} `,
+    el("input", { type: "text", name: a, onchange: showResult, value: $("spot_line").querySelector(`[name=${a}]`)?.value || short(middle[i]) }))), ` ${T("u_length")}`);
   $("place").replaceChildren(...axes.map((a, i) => el("label", {}, ` ${a} `, el("input", { type: "text", name: a, value: $("place").querySelector(`[name=${a}]`)?.value || short(middle[i]) }))), ` ${T("u_length")} `);
 }
 
@@ -827,10 +857,11 @@ $("conditions").onchange = async event => {
 };
 const openExample = async kind => {
   $("points_problem").textContent = "";
-  try { const found = await send("/example", { task: kind }); takeShape(found); typed[task] = { ...found.fields }; $("rises").checked = found.rises; takeConditions(found.conditions); drawTask(); }
+  try { const found = await send("/example", { task: kind }); takeShape(found); typed[task] = { ...found.fields }; $("rises").checked = found.rises; overTime = found.timed; if (found.fields.time_unit) unit = found.fields.time_unit; takeConditions(found.conditions); drawTask(); }
   catch (error) { openStep("s_shape"); $("points_problem").textContent = error.message; }
 };
 $("example").onclick = () => openExample(task);
+$("heating_example").onclick = () => openExample("heating");
 $("solid_example").onclick = () => openExample("solid_flow");
 $("convection_example").onclick = () => openExample("convection");
 $("sensors").onchange = async event => {
@@ -843,7 +874,7 @@ $("sensors").onchange = async event => {
 $("drop_sensors").onclick = () => { sensors = null; touched(); drawTask(); };
 $("sensor_example").onclick = async () => {
   $("sensors_problem").textContent = "";
-  try { const found = await send("/example", { task: "sensors" }); task = "solid"; takeShape(found); sensors = found.measured; openStep("measured"); typed.solid = { ...found.fields }; takeConditions(found.conditions); drawWords(); }
+  try { const found = await send("/example", { task: "sensors" }); task = "solid"; takeShape(found); sensors = found.measured; openStep("measured"); typed.solid = { ...found.fields }; overTime = false; takeConditions(found.conditions); drawWords(); }
   catch (error) { $("sensors_problem").textContent = error.message; }
 };
 $("save_conditions").onclick = () => {
@@ -868,9 +899,45 @@ document.addEventListener("keydown", event => { if (event.key == "Escape") $("lo
 $("ask").onclick = async () => {
   try {
     const place = Object.fromEntries([...$("place").querySelectorAll("input")].map(box => [box.name, box.value]));
+    if (answered.timed) place.t = momentAt();
     const { values } = await send("/value", { job: answered.job }, JSON.stringify(place));
-    $("told").className = ""; $("told").textContent = Object.entries(values).map(([name, value]) => `${T("a_" + name)}: ${short(value)} ${T("u_" + name)}`).join("; ");
+    $("told").className = ""; $("told").textContent = (answered.timed ? `${T("moment")} ${duration(momentAt())}. ` : "") + Object.entries(values).map(([name, value]) => `${T("a_" + name)}: ${short(value)} ${T("u_" + name)}`).join("; ");
   } catch (error) { $("told").className = "bad"; $("told").textContent = error.message; }
+};
+$("ask_until").onclick = async () => {
+  try {
+    const place = Object.fromEntries([...$("place").querySelectorAll("input")].map(box => [box.name, box.value]));
+    const { until } = await send("/value", { job: answered.job }, JSON.stringify({ ...place, until: $("until").value }));
+    $("told").className = ""; $("told").textContent = until == null ? T("not_reached") : T("reached", duration(until));
+  } catch (error) { $("told").className = "bad"; $("told").textContent = error.message; }
+};
+$("until").addEventListener("keydown", event => { if (event.key == "Enter") $("ask_until").click(); });
+// The slider of time, moved by hand or by itself.
+let playing = false;
+$("moment").oninput = () => { playing = false; $("moment_words").textContent = duration(momentAt()); };
+$("moment").onchange = () => showResult();
+$("play").onclick = async () => {
+  if (playing) { playing = false; return; }
+  playing = true; $("play").textContent = T("pause");
+  if (+$("moment").value >= 100) $("moment").value = 0;
+  while (playing && answered?.timed && mode == "result") {
+    $("moment_words").textContent = duration(momentAt());
+    await Promise.all([showResult(), new Promise(done => setTimeout(done, 120))]);
+    if (+$("moment").value >= 100) break;
+    if (playing) $("moment").value = +$("moment").value + 4;
+  }
+  playing = false; $("play").textContent = T("play");
+};
+$("save_film").onclick = async () => {
+  const button = $("save_film"), kind = $("kind").value, given = { job: answered.job, view: kind, colors: $("colors").value };
+  if ($("what").value && kind != "arrows") given.what = $("what").value;
+  for (const name of ["low", "high", "levels"]) if ($(name).value.trim()) given[name] = $(name).value;
+  if (kind == "wall") given.group = $("wall").value;
+  if (kind == "line") for (const box of $("line_line").querySelectorAll("input")) given[box.name] = box.value;
+  else if (answered.shape.axes.length == 3) { given.axis = $("axis").value || answered.thin; given.value = cutPlace(); }
+  button.disabled = true;
+  try { save(await (await call("/film.gif", given, undefined, "GET")).blob(), "heating.gif"); } catch (error) { $("result_problem").textContent = error.message; }
+  button.disabled = false;
 };
 $("place").addEventListener("keydown", event => { if (event.key == "Enter") $("ask").click(); });
 $("save_answer").onclick = async () => { try { save(await (await call("/answer.csv", { job: answered.job }, undefined, "GET")).blob(), "answer.csv"); } catch (error) { $("result_problem").textContent = error.message; } };
@@ -888,17 +955,17 @@ $("form").onsubmit = async event => {
     const empty = [...$("numbers").querySelectorAll("input"), ...$("rows").querySelectorAll("input:not([hidden])")].filter(box => !box.value.trim() && !box.placeholder);
     empty.forEach(box => box.classList.add("wrong"));
     if (empty.length) { openStep(empty[0].closest("details").id); empty[0].focus(); throw new Error(T("need_fields")); }
-    const unknown = task != "flow" && (typed[task].conductivity.trim() == "?" || rows.some(row => row.value == "?"));
+    const unknown = task != "flow" && !timed() && (typed[task].conductivity.trim() == "?" || rows.some(row => row.value == "?"));
     if (unknown && !sensors) throw new Error(T("need_sensors"));
-    if (sensors && task != "flow" && !unknown) throw new Error(T("need_unknown"));
+    if (seeking() && !unknown) throw new Error(T("need_unknown"));
     if (placing.zone && placed().zone.flat().some(end => !end.trim())) { openStep("s_points"); throw new Error(T("need_zone")); }
     for (const [store, place] of [[net, "stopping"], ...(task == "flow" && $("heat").checked && !rising() ? [[heatNet, "heat_stopping"]] : [])]) {
       const box = $(place).querySelector("input");
       if (box && !(+box.value.trim().replace(",", ".") > 0)) { openStep("more"); box.classList.add("wrong"); box.focus(); throw new Error(T("need_stop")); }
     }
     const { seed, sensor_weight } = net, settings = Object.fromEntries([...devices(), ...shown(), "points", "stop", "stop_value"].map(name => [name, net[name] || ""])), warm = task == "flow" && $("heat").checked;
-    const order = { shape: shape.shape, task, fields: typed[task], conditions: rows, heat: warm, rises: rising(), quality: $("quality").value, seed, sensors: unknown ? sensors.sensors : null, settings: unknown ? { ...settings, sensor_weight } : settings, heat_settings: heatNet, placing: placed() }, own = placed().layout != "auto" || !!placing.zone;
-    asked = { shape, task, heat: warm, rises: rising(), own, sensors: !!unknown, wall: rows.findLast(row => row.type == "wall")?.group };
+    const order = { shape: shape.shape, task, fields: { ...typed[task], time_unit: unit }, conditions: rows, heat: warm, rises: rising(), timed: timed(), quality: $("quality").value, seed, sensors: unknown ? sensors.sensors : null, settings: unknown ? { ...settings, sensor_weight } : settings, heat_settings: heatNet, placing: placed() }, own = placed().layout != "auto" || !!placing.zone;
+    asked = { shape, task, heat: warm, timed: timed(), rises: rising(), own, sensors: !!unknown, wall: rows.findLast(row => row.type == "wall")?.group };
     busy(true);
     const begun = await send("/solve", {}, JSON.stringify(order));
     job = begun.job; Object.assign(asked, { job, reynolds: begun.reynolds, rayleigh: begun.rayleigh });
@@ -906,10 +973,10 @@ $("form").onsubmit = async event => {
   } catch (error) { busy(false); $("problem").textContent = error.message; }
 };
 function busy(on) {
-  $("go").disabled = $("points").disabled = $("example").disabled = $("solid_example").disabled = $("convection_example").disabled = $("sensor_example").disabled = $("empty_load").disabled = $("empty_example").disabled = on; $("working").hidden = !on;
+  $("go").disabled = $("points").disabled = $("example").disabled = $("solid_example").disabled = $("convection_example").disabled = $("heating_example").disabled = $("sensor_example").disabled = $("empty_load").disabled = $("empty_example").disabled = on; $("working").hidden = !on;
   $("stop").disabled = false;
   if (on) {
-    answered = null; curves = { training: [], rows: [], count: 0, names: asked.task == "flow" ? ["flow", ...(asked.heat && !asked.rises ? ["temperature"] : [])] : ["temperature"] }; $("told").textContent = $("result_problem").textContent = ""; $("filled").style.clipPath = ""; $("working_words").textContent = T("working", 1, asked.heat && !asked.rises ? 2 : 1, 0);
+    answered = null; playing = false; $("moment").value = 100; curves = { training: [], rows: [], count: 0, names: asked.task == "flow" ? ["flow", ...(asked.heat && !asked.rises ? ["temperature"] : [])] : ["temperature"] }; $("told").textContent = $("result_problem").textContent = ""; $("filled").style.clipPath = ""; $("working_words").textContent = T("working", 1, asked.heat && !asked.rises ? 2 : 1, 0);
     show("convergence");
     if (innerWidth <= 860) $("working").scrollIntoView();
   }

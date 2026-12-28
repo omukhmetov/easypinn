@@ -87,6 +87,12 @@ SOLID_HEAT_QUALITY = {
     "normal": replace(SOLID_FLOW_QUALITY["normal"], newton_steps=35),
     "high": replace(SOLID_FLOW_QUALITY["high"], newton_steps=60),
 }
+# The same while it changes with time: the points are shared by several moments.
+SOLID_HEATING_QUALITY = {
+    "fast": replace(SOLID_HEAT_QUALITY["fast"], points=2000),
+    "normal": replace(SOLID_HEAT_QUALITY["normal"], points=4000),
+    "high": replace(SOLID_HEAT_QUALITY["high"], points=7000),
+}
 ROUGH = torch.float32  # digits enough for the slopes that guide Newton's steps
 _REFRESH = 5  # after so many of Newton's steps the points are drawn again
 
@@ -182,29 +188,36 @@ class Network(torch.nn.Module):
                 firsts = slope * firsts
         return [self._shape(h), *self._shape(firsts), *self._shape(seconds)]
 
-    def _entry(self, inputs):
-        """What the first layer sees, and its derivatives by each input and each pair of them."""
+    def _entry(self, inputs, bends=True):
+        """What the first layer sees, and its derivatives by each input and, with bends, each pair of them."""
         count = len(inputs)
         plain = (2 * torch.stack(inputs, dim=1) - 1) * self.stretch[:count]
-        d = torch.zeros(count + count * (count + 1) // 2, *plain.shape, dtype=DTYPE)
+        d = torch.zeros(count + bends * count * (count + 1) // 2, *plain.shape, dtype=DTYPE)
         d[range(count), :, range(count)] = 2 * self.stretch[:count, None]
         if self.more is None:
             return plain, d
         value, slopes = self.more(torch.stack(inputs, dim=1))
-        return torch.cat([plain, value], 1), torch.cat([d, slopes], 2)
+        return torch.cat([plain, value], 1), torch.cat([d, slopes[: len(d)]], 2)
 
     def with_second_derivatives(self, *inputs):
         """Output and its derivatives, a column for each output.
 
         In order: by each input, then the second ones by each pair, such as x, y, xx, xy, yy.
         """
+        return self._look(inputs, True)
+
+    def with_slopes(self, *inputs):
+        """The same without the second derivatives, in half the time."""
+        return self._look(inputs, False)
+
+    def _look(self, inputs, bends):
         count = len(inputs)
-        h, d = self._entry(inputs)
+        h, d = self._entry(inputs, bends)
         for number, layer in enumerate(self.layers):
             h, d = layer(h), d @ layer.weight.T
             if number < len(self.layers) - 1:
                 h, slope, bend, _ = self.activation(h)
-                d = slope * d + _products(d, bend, count)
+                d = slope * d + _products(d, bend, count) if bends else slope * d
         return h, d
 
 
@@ -226,14 +239,20 @@ class _Separate:
         self._network, self._together, self.copies = network, together, None
 
     def with_second_derivatives(self, *inputs):
+        return self._look(inputs, True)
+
+    def with_slopes(self, *inputs):
+        return self._look(inputs, False)
+
+    def _look(self, inputs, bends):
         network, together = self._network, self._together
         axes, count = len(inputs), len(inputs[0]) // together
-        kinds = axes + axes * (axes + 1) // 2
+        kinds = axes + bends * axes * (axes + 1) // 2
         self.copies = copies = [
             part.detach().to(ROUGH).expand(count, *part.shape).clone().requires_grad_() for part in network.parameters()
         ]
         # Here groups come first and derivatives second, as batches of matrices.
-        h, d = network._entry(inputs)
+        h, d = network._entry(inputs, bends)
         h = h.to(ROUGH).unflatten(0, (count, together))
         d = d.to(ROUGH).unflatten(1, (count, together)).transpose(0, 1)
         for number in range(len(network.layers)):
@@ -241,7 +260,7 @@ class _Separate:
             h, d = h @ weight + bias[:, None, :], (d.flatten(1, 2) @ weight).unflatten(1, (kinds, together))
             if number < len(network.layers) - 1:
                 h, slope, bend, _ = network.activation(h)
-                d = slope[:, None] * d + _products(d.transpose(0, 1), bend, axes).transpose(0, 1)
+                d = slope[:, None] * d + _products(d.transpose(0, 1), bend, axes).transpose(0, 1) if bends else slope[:, None] * d
         return h.flatten(0, 1), d.transpose(0, 1).flatten(1, 2)
 
 
@@ -405,7 +424,11 @@ def _squares(parts, network, share=1.0):
 
 def _sizes(parts, squares):
     """How far each named condition is from being satisfied, whatever it counts."""
-    return {part.name: math.sqrt(float(torch.as_tensor(square).detach())) / part.strength for part, square in zip(parts, squares) if part.name}
+    sizes = {}
+    for part, square in zip(parts, squares):
+        if part.name:  # one condition may come in several parts
+            sizes[part.name] = sizes.get(part.name, 0.0) + float(torch.as_tensor(square).detach()) / part.strength**2
+    return {name: math.sqrt(size) for name, size in sizes.items()}
 
 
 def _size(parts, network, share):

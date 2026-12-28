@@ -18,8 +18,8 @@ from .inputs import DTYPE
 
 _PIECE = {"cpu": 1200, "cuda": 9600}  # cells looked at together: more would need much memory, a graphics card is slow with small ones
 # Places in each cell, as shares of its corners: 3 in a triangle, 4 in a tetrahedron.
-_SHARES = {2: np.full((3, 3), 1 / 6) + np.eye(3) / 2, 3: np.full((4, 4), 0.1381966) + np.eye(4) * 0.4472136}
-AT_ONCE = len(_SHARES[2])
+SHARES = {2: np.full((3, 3), 1 / 6) + np.eye(3) / 2, 3: np.full((4, 4), 0.1381966) + np.eye(4) * 0.4472136}
+AT_ONCE = len(SHARES[2])
 
 
 class Part:
@@ -77,11 +77,11 @@ class Cells:
         size = mesh.measures(nodes, cells)
         good = (size > 1e-6 * np.median(size)) & shape.fills(nodes, cells, np.arange(len(nodes)) < len(border) + len(between))
         self.nodes, self.cells, self.size = nodes, cells[good], size[good]
-        self.border = len(border)  # these nodes come first
+        self.border, self.between = len(border), len(between)  # these nodes come first
         self.numbers = np.full(len(shape.nodes), -1)
         self.numbers[border] = np.arange(len(border))  # from the shape's nodes to ours
         self.at_once = corners
-        self.places = (_SHARES[shape.dimensions] @ nodes[self.cells]).reshape(-1, corners - 1)
+        self.places = (SHARES[shape.dimensions] @ nodes[self.cells]).reshape(-1, corners - 1)
         system = np.concatenate([np.ones((len(self.cells), corners, 1)), nodes[self.cells]], axis=2)
         self.slopes = np.linalg.inv(system)[:, 1:, :]  # of the function that is 1 at one node
 
@@ -93,9 +93,11 @@ class Balance(Part):
     and along y; and if sources is set, one more row with what appears there.
     carried: how fast the flow takes the quantity along through each cell, compared with
     how fast it spreads by itself. A miss that is soon carried away counts less.
+    uneven: for further rows of compute, how much each cell gives to each of its corners.
+    stays: how much of a miss the shape keeps as heat, for shapes without a given temperature.
     """
 
-    def __init__(self, compute, name, cells, held, unit, strength, link, sources=False, load=None, carried=None):
+    def __init__(self, compute, name, cells, held, unit, strength, link, sources=False, load=None, carried=None, uneven=(), stays=0):
         super().__init__(compute, name, strength)
         self.together, axes = cells.at_once, cells.nodes.shape[1]
         nodes, size = cells.nodes, cells.size
@@ -108,11 +110,14 @@ class Balance(Part):
         def table(values):
             return coo_matrix((values.ravel()[own], (rows[own], columns[own])), (len(free), len(size))).tocsr()
 
+        weights = np.asarray(table(np.repeat(size[:, None] / (axes + 1), axes + 1, axis=1)).sum(1)).ravel() if stays else None
         slopes = [table(cells.slopes[:, axis] * size[:, None] * unit) for axis in range(axes)]
         stiff = sum(part @ coo_matrix((1 / size, (range(len(size)),) * 2)).tocsr() @ part.T for part in slopes)
         if carried is not None:
             along = sum(part @ coo_matrix((speed / np.sqrt(size), (range(len(size)),) * 2)).tocsr() for part, speed in zip(slopes, carried))
             stiff = stiff + along @ along.T
+        if stays:
+            stiff = stiff + coo_matrix((stays * weights, (range(len(free)),) * 2))
         # With this the squares add up to the energy of the false motion that the misses cause.
         half = torch.linalg.cholesky(torch.as_tensor(stiff.toarray()))
         half = torch.linalg.solve_triangular(half, torch.eye(len(half), dtype=DTYPE), upper=False)
@@ -120,12 +125,13 @@ class Balance(Part):
         self._rough = self._half.float()
         shares = table(np.repeat(size[:, None] / (axes + 1), axes + 1, axis=1)) if sources else None
         self._load = None if load is None else load[free]
+        uneven = [table(part * size[:, None]) for part in uneven]
         self._link, self._equations = link, len(link)
         cuts = np.array_split(np.arange(len(size)), len(size) // _PIECE[self._half.device.type] + 1)
         self.pieces, self.cuts = len(cuts), cuts
         self._sums = []
         for cut in cuts:
-            both = [_sparse(part[:, cut]) for part in (*slopes, *([shares] if sources else []))]
+            both = [_sparse(part[:, cut]) for part in (*slopes, *([shares] if sources else []), *uneven)]
             self._sums.append([
                 [(k, both[axis]) for axis, k in enumerate(row) if k is not None] for row in link
             ])
