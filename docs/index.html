@@ -65,6 +65,22 @@
   <p id="about" class="small"></p>
 </div></section>
 
+<section id="warm" class="night"><div class="wrap two">
+  <div>
+    <h2>Warm air rises by itself</h2>
+    <p>Nothing blows or pumps here. A hot pipe sits in a closed box of air, 2 cm wide, with cold walls. Warm air is lighter, so it climbs around the pipe, cools at the lid and sinks along the sides.</p>
+    <p>One number switches this on: how much the fluid expands with each degree. Then a single network finds the motion, the pressure and the temperature together.</p>
+<pre>problem = FlowShape(
+    "points.csv", "conditions.csv",
+    viscosity=1.8e-5, density=1.2,
+    conductivity=0.026,
+    heat_capacity=1005,
+    <b>expansion=0.0032</b>)</pre>
+    <p class="small"><span id="warmerror"></span> The pipe is at 50 °C, the walls are at 20 °C. Point at the picture to read temperature and speed.</p>
+  </div>
+  <div class="warmbox"><canvas id="warmbox" role="img" aria-label="A square box of air with a hot pipe in the middle. Air rises around the pipe to the lid and turns back down along both walls."></canvas><div class="tip" id="warmtip" hidden></div></div>
+</div></section>
+
 <section id="use" class="tint"><div class="wrap">
   <h2>From a file to an answer</h2>
   <ol class="steps">
@@ -96,7 +112,7 @@ result = problem.solve()</pre></li>
   </div>
   <p class="keys"><span class="v">velocity</span><span class="p">pressure</span><span class="t">temperature</span></p>
   <div class="charts" id="charts"></div>
-  <p class="small">Error on a logarithmic scale, as a share of the size of the velocity or of the variation of the pressure and temperature. Re is the Reynolds number. For the ball at Re 113 the pressure of the finite element solution may itself be off by about 3%. Measured with version 0.13; the velocities and pressures in flat flows are from version 0.10, and the way they are computed has not changed since.</p>
+  <p class="small">Error on a logarithmic scale, as a share of the size of the velocity or of the variation of the pressure and temperature. Re is the Reynolds number, Ra the Rayleigh number. For the ball at Re 113 the pressure of the finite element solution may itself be off by about 3%. Measured with version 0.13; the velocities and pressures in flat flows are from version 0.10, and the way they are computed has not changed since. Rising warm fluid was measured with 0.15. One case is off this scale: a slow stream over a hot floor that ends in cool air, 18% in velocity, 102% in pressure and 24% in temperature.</p>
 </section>
 
 <section id="time"><div class="wrap">
@@ -128,11 +144,13 @@ result = problem.solve()</pre></li>
     <div><dt>Heat in a solid</dt><dd><math display="block" aria-label="k times the Laplacian of T, plus q, equals zero"><mi>k</mi><msup><mi mathvariant="normal">∇</mi><mn>2</mn></msup><mi>T</mi><mo>+</mo><mi>q</mi><mo>=</mo><mn>0</mn></math></dd><dd>What flows in and what is released inside flows out again.</dd></div>
     <div><dt>Heat in a fluid</dt><dd><math display="block" aria-label="rho c, times u dot gradient of T, equals k times the Laplacian of T"><mi>ρ</mi><mi>c</mi><mo>(</mo><mi mathvariant="bold-italic" class="v">u</mi><mo>·</mo><mi mathvariant="normal">∇</mi><mo>)</mo><mi>T</mi><mo>=</mo><mi>k</mi><msup><mi mathvariant="normal">∇</mi><mn>2</mn></msup><mi>T</mi></math></dd><dd>The flow carries heat along while it spreads.</dd></div>
     <div><dt>The flow itself</dt><dd><math display="block" aria-label="rho, times u dot gradient, of u, equals minus the gradient of p plus mu times the Laplacian of u"><mi>ρ</mi><mo>(</mo><mi mathvariant="bold-italic" class="v">u</mi><mo>·</mo><mi mathvariant="normal">∇</mi><mo>)</mo><mi mathvariant="bold-italic" class="v">u</mi><mo>=</mo><mo form="prefix" lspace="0" rspace="0">−</mo><mi mathvariant="normal">∇</mi><mi>p</mi><mo>+</mo><mi>μ</mi><msup><mi mathvariant="normal">∇</mi><mn>2</mn></msup><mi mathvariant="bold-italic" class="v">u</mi></math><math display="block" aria-label="the divergence of u equals zero"><mi mathvariant="normal">∇</mi><mo>·</mo><mi mathvariant="bold-italic" class="v">u</mi><mo>=</mo><mn>0</mn></math></dd><dd>Forces are in balance, and fluid does not appear or vanish.</dd></div>
+    <div><dt>Warm fluid that rises</dt><dd><math display="block" aria-label="rho, times u dot gradient, of u, equals minus the gradient of p plus mu times the Laplacian of u"><mi>ρ</mi><mo>(</mo><mi mathvariant="bold-italic" class="v">u</mi><mo>·</mo><mi mathvariant="normal">∇</mi><mo>)</mo><mi mathvariant="bold-italic" class="v">u</mi><mo>=</mo><mo form="prefix" lspace="0" rspace="0">−</mo><mi mathvariant="normal">∇</mi><mi>p</mi><mo>+</mo><mi>μ</mi><msup><mi mathvariant="normal">∇</mi><mn>2</mn></msup><mi mathvariant="bold-italic" class="v">u</mi></math><math display="block" aria-label="minus rho beta, times T minus T zero, times g"><mo form="prefix">−</mo><mi>ρ</mi><mi>β</mi><mo>(</mo><mi>T</mi><mo>−</mo><msub><mi>T</mi><mn>0</mn></msub><mo>)</mo><mi mathvariant="bold-italic" class="v">g</mi></math></dd><dd>The same balance with the lift of warm fluid.</dd></div>
   </dl>
-  <p class="small">T is temperature, <b>u</b> velocity, p pressure, k thermal conductivity, q heat released per volume, ρ density, c heat capacity and μ viscosity. The state is steady, the fluid is incompressible, and k, ρ, c and μ are constant. When the conductivity is unknown, k is learned together with T from the sensor readings.</p>
+  <p class="small">T is temperature, <b>u</b> velocity, p pressure, k thermal conductivity, q heat released per volume, ρ density, c heat capacity, μ viscosity, β thermal expansion, <b>g</b> gravity and T<sub>0</sub> the temperature at which the fluid neither rises nor sinks. The state is steady, the fluid is incompressible, and k, ρ, c, μ and β are constant: the density changes only in the lift (Boussinesq approximation). When the conductivity is unknown, k is learned together with T from the sensor readings.</p>
   <ul class="sources">
     <li>Heat: T. L. Bergman, A. S. Lavine, F. P. Incropera, D. P. DeWitt, <cite>Fundamentals of Heat and Mass Transfer</cite>, 8th edition, Wiley, chapters 2 and 6.</li>
     <li>Flow: L. D. Landau, E. M. Lifshitz, <cite>Fluid Mechanics</cite>, 2nd edition, 1987, §15 and §50.</li>
+    <li>Rising warm fluid, numbers the reference method was compared with: G. de Vahl Davis, <a href="https://doi.org/10.1002/fld.1650030305">Natural convection of air in a square cavity</a>, <cite>International Journal for Numerical Methods in Fluids</cite> 3, 1983, pages 249–264.</li>
     <li>Method: M. Raissi, P. Perdikaris, G. E. Karniadakis, <a href="https://doi.org/10.1016/j.jcp.2018.10.045">Physics-informed neural networks</a>, <cite>Journal of Computational Physics</cite> 378, 2019, pages 686–707.</li>
   </ul>
 </div></section>
@@ -147,7 +165,7 @@ result = problem.solve()</pre></li>
     <div><h3>A judge that is not a network</h3><p>The same shape is solved with finite elements on a refined mesh, written for this library. At sharp edges, where even that solution cannot give the pressure, the places are left out and the report says so.</p></div>
   </div>
   <div class="limits"><h3>What it does not do</h3>
-  <ul><li>A strong heat flux on a small spot of a thin part is still a few percent off.</li><li>It is not instant. Every new problem is trained from zero: the hot ball took <span id="minutes"></span> minutes on four processor cores.</li><li>Flows are steady. Swinging wakes and turbulence are not computed.</li><li>Heat does not yet drive the flow, so warm fluid does not rise.</li><li>In 3D, the pressure in a box with a moving lid and in faster flows is still more than 5% off.</li></ul></div>
+  <ul><li>A strong heat flux on a small spot of a thin part is still a few percent off.</li><li>It is not instant. Every new problem is trained from zero: the hot ball took <span id="minutes"></span> minutes on four processor cores.</li><li>Flows are steady. Swinging wakes and turbulence are not computed.</li><li>Warm fluid rises only in flat shapes so far. Above a Rayleigh number of about a million expect larger errors: that is a box of a few centimetres, not a room.</li><li>Where cool air flows strongly back in through an opening, the velocity was 18% off, and the check said so.</li><li>In 3D, the pressure in a box with a moving lid and in faster flows is still more than 5% off.</li></ul></div>
 </section>
 </main>
 
@@ -164,6 +182,8 @@ python3 start.py</pre><button type="button" id="copy">Copy commands</button></di
 <script src="view.js"></script>
 <script src="data/word.js"></script>
 <script src="word.js"></script>
+<script src="data/box.js"></script>
+<script src="warm.js"></script>
 <script src="data/ball.js"></script>
 <script src="page.js"></script>
 </body>

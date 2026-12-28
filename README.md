@@ -38,6 +38,7 @@ The page is in English and Russian; the switch is at the top.
 | Steady temperature of a plate | `Poisson2D` | −conductivity · (u_xx + u_yy) = source |
 | The same on any shape from a CSV file, flat or 3D | `PoissonShape` | −conductivity · (u_xx + u_yy + u_zz) = source |
 | Fluid flow and the heat in it, on any shape from a CSV file, flat or 3D | `FlowShape` | the Navier–Stokes equations |
+| Warm fluid that rises by itself (natural convection), flat | `FlowShape` with `expansion` | the same with the lift of warm fluid |
 
 ## Your own shape: two CSV files
 
@@ -168,8 +169,8 @@ outlet,outlet,
 - `velocity_x`, `velocity_y` (and `velocity_z` in 3D): the velocity of a moving wall.
 - Heat: `temperature`, `flux` or `insulated`. Without these lines only the flow is computed.
 
-Use one system of units for all quantities, for example SI. The temperature does not affect the flow:
-the rising of heated fluid is not included. With heat, a calculation takes about 4 minutes on four cores, and about 35 seconds in `fast` mode.
+Use one system of units for all quantities, for example SI. By default the temperature does not affect the flow;
+for warm fluid that rises see [Warm fluid that rises by itself](#warm-fluid-that-rises-by-itself). With heat, a calculation takes about 4 minutes on four cores, and about 35 seconds in `fast` mode.
 
 ### A flow in 3D
 
@@ -187,6 +188,40 @@ result.at(x=1.5, y=0.5, z=0.5)
 
 On the page it opens with the button "3D example" of the task "Flow and heat". With heat a calculation takes about 4.5 minutes on four cores,
 and about 2 minutes in `fast` mode. The check on a fine mesh needs about 3 GB of memory, more for a fast flow.
+
+### Warm fluid that rises by itself
+
+Warm air or water is lighter, so it rises even when nothing blows or pumps (natural convection). Give the thermal expansion coefficient of the
+fluid, `expansion`, in 1/K, and the heat itself sets the fluid in motion. A ready example is a hot pipe in a closed box 2 x 2 cm with cool air:
+
+```python
+from easypinn import FlowShape, make_convection_template
+
+make_convection_template("box")
+
+problem = FlowShape("box/points.csv", "box/conditions.csv", viscosity=1.8e-5, density=1.2,
+                    conductivity=0.026, heat_capacity=1005, expansion=0.0032)
+problem.check()                        # groups, conditions and the Rayleigh number
+result = problem.solve()
+result.plot(view="streams")
+```
+
+On the page choose the task "Flow and heat" and tick "Warm fluid rises by itself", or press "Example: hot pipe in a box".
+
+- Gravity points down, against `y`. `gravity=9.81` can be changed.
+- The type `outlet` is an opening here: fluid may leave there or come in from outside, straight and with the temperature outside.
+  That is the given temperature of the opening or of the entering fluid; `outside_temperature=20` sets it by hand.
+- A speed at an inlet or a moving wall can be combined with the rising.
+- The density changes only in the lift (Boussinesq approximation). That is good for differences up to about 30 degrees in air and a few degrees in water.
+- One network finds the velocity, the pressure and the temperature together, so there is no `heat={...}` here. It takes 1.5 times the usual
+  number of Newton steps, above a Rayleigh number of 50,000 2.5 times.
+- Fluid heated from below can turn one way or the other, and both are right. The answer is compared with the flow that the network has
+  found, if the usual method confirms that such a flow exists and lasts; the result then says that another flow is possible too.
+- Only flat shapes and steady flow so far.
+
+The Rayleigh number tells how strongly the fluid rises. It grows with the third power of the height: the example has 23,000, while the same
+30 degrees in a box of 20 cm give 23 million. Such a flow is often not steady, and the library is not made for it: from about a million
+expect larger errors, see [the table](#what-was-checked-for-warm-fluid-that-rises).
 
 ## Kinds of pictures
 
@@ -310,7 +345,7 @@ The usual numbers depend on the problem (fast / normal / high):
 - Quick flows get more by themselves, unless you give the number yourself: in 3D above a Reynolds number of 50 twice as many Newton steps, and
   the temperature, where the flow carries heat much faster than it spreads (Peclet number above 50), twice as many Newton steps on a flat
   shape and 2.5 times as many points in 3D.
-- `FlowShape` has a second network for the temperature, with the usual numbers of `PoissonShape`. The settings apply to both networks, except
+- `FlowShape` has a second network for the temperature (not with `expansion`), with the usual numbers of `PoissonShape`. The settings apply to both networks, except
   `newton_steps` and the weights, which apply only to the flow. `heat={...}` changes only the second one:
   `problem.solve(neurons=40, heat={"newton_steps": 100})`.
 - The weights tell the training which misses to repair first. Change them a little, 2 or 3 times, and compare the error in the report:
@@ -378,6 +413,8 @@ What does not work well yet:
   turbulence are not computed.
 - If the reference calculation does not find a steady flow either, the library does not start and tells you up to which speed
   or viscosity one can be found.
+- Warm fluid that rises: a strong flow back into the shape through an opening, for example a slow hot stream that ends in cool air
+  (velocity 18% off), and Rayleigh numbers above a million. A flow that is never steady is not computed.
 - Flows that change with time, and heating over time on a shape from a CSV file.
 - 3D flows with sharp edges and few points in the file. Where a moving lid meets a wall at rest, the error of the pressure stays above 5% (see the table).
   In 3D the library does not check whether a small push would make the flow swing; above a Reynolds number of about 100 it says so.
@@ -445,6 +482,28 @@ at Re 400 1.8 / 1.5, at Re 600 2.1 / 1.4, at Re 1000 3.9 / 5.3 (where the refere
 In 0.12.0 the faster ball had 3.6 / 6.5 / 8.5 and the box 6.4 / 9.8. For these two the reference calculation itself is not exact, so we also
 compared them with a finer one: around the ball the reference velocity is off by 0.4% and the pressure by 3%; for the box the errors
 against the finer calculation are 3.4 / 6.9 (5.3 / 7.1 in 0.12.0).
+
+### What was checked for warm fluid that rises
+
+Error of velocity / pressure / temperature in percent, Prandtl number 0.71 (air), one calculation each:
+
+| Case | Rayleigh number | `fast` | `normal` |
+| --- | --- | --- | --- |
+| Square, one side hot, one cold | 10,000 | 0.3 / 0.3 / 0.1 | 0.2 / 0.2 / 0.1 |
+| The same | 100,000 | 0.9 / 0.5 / 0.3 | 0.5 / 0.2 / 0.2 |
+| The same | 1,000,000 | 3.9 / 0.9 / 1.1 | 2.8 / 0.9 / 0.7 |
+| Square, a heat flux on one side | 100,000 | 0.4 / 0.2 / 0.4 | 0.2 / 0.1 / 0.3 |
+| Hot pipe in a cold box | 100,000 | 1.0 / 0.6 / 0.6 | 0.6 / 0.5 / 0.4 |
+| Hot pipe in a box of air 2 x 2 cm (the ready example) | 23,000 | 0.8 / 0.6 / 0.6 | – |
+| Square heated from below | 10,000 | 0.2 / 0.9 / 0.8 | 0.1 / 0.8 / 0.8 |
+| Shaft with hot walls, open below and above | 10,000 | 1.7 / 4.7 / 0.8 | 2.6 / 7.7 / 0.8 |
+| Slow stream over a hot floor that ends in cool air, which flows back in | 10,000 | 18 / 92 / 25 | 18 / 102 / 24 |
+
+For the square at 1,000,000 most of the difference may come from the check: refined once more, its own velocity would change by about 2.4%.
+In the open shaft the largest errors are at the corners of the lower opening.
+
+The reference method itself was compared with published numbers for the square heated from the side (de Vahl Davis, 1983): the heat that crosses it differs
+by less than 0.5% for Rayleigh numbers from 1000 to 1,000,000.
 
 Each case was computed once. In `fast` mode the errors are several times larger: it is fine for a trial, not for conclusions.
 

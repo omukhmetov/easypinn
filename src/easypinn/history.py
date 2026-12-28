@@ -11,7 +11,8 @@ class History:
     Loss is the one number that the training makes smaller: all misses together, squared,
     each condition with its weight. Residuals tell how far
     each condition by itself still is from being satisfied: "equation" (or "forces"
-    for a flow), "outline", "flux", "sensors", "passes" and "leaves". They are compared
+    for a flow), "outline", "flux", "sensors", "passes" and "leaves",
+    and for warm fluid that rises also "warmth" (the temperature on the outline) and "leaves_warm". They are compared
     with the usual size of the numbers in the problem, so they have no units.
 
     stages: which optimizer made the step: "adam", "lbfgs", "polish" (the last L-BFGS steps,

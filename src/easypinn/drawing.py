@@ -144,6 +144,8 @@ def _finish_map(axes, shape, look):
     axes.set(xlim=(low[0] - edge, high[0] + edge), ylim=(low[1] - edge, high[1] + edge), aspect="equal")
     axes.set_xlabel(_axis("x", look))
     axes.set_ylabel(_axis("y", look))
+    if np.ptp(axes.get_xlim()) < 0.1:
+        axes.locator_params(axis="x", nbins=5)  # the numbers are long there
 
 
 def _axis(axis, look):
@@ -398,7 +400,7 @@ def draw_wall(result, name, group, look):
 # Each condition keeps its color on every graph.
 _RESIDUAL_COLORS = {
     "equation": "#257de0", "forces": "#257de0", "outline": "#f47230", "flux": "#00b894", "passes": "#00b894",
-    "sensors": "#f2a600", "leaves": "#f2a600",
+    "sensors": "#f2a600", "leaves": "#f2a600", "warmth": "#c2408c", "leaves_warm": "#7a6a4f",
 }
 
 
@@ -410,7 +412,9 @@ def draw_convergence(histories, save):
     for row, (network, history) in zip(table, histories.items()):
         steps, stages = history.steps, history.stages
         lines = [[("loss", history.loss, "#46307e")], [
-            (name, values, _RESIDUAL_COLORS[name]) for name, values in history.residuals.items()
+            # Forces and heat are the same color, unless one network has both.
+            (name, values, "#8e5bd0" if name == "equation" and "forces" in history.residuals else _RESIDUAL_COLORS[name])
+            for name, values in history.residuals.items()
         ]]
         for axes, kind, title, group in zip(row, ("loss", "residual"), ("convergence_loss", "convergence_residuals"), lines):
             for name, values, color in group:

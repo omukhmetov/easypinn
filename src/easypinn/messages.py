@@ -281,6 +281,24 @@ _TEXTS = {
         "ru": "Учтите: течение довольно быстрое (число Рейнольдса {value}). В объёмной форме библиотека не проверяет, "
         "останется ли такой поток в жизни установившимся: за телом он может начать раскачиваться.",
     },
+    "swings_warm": {
+        "en": "Important: real fluid does not come to rest here. The flow will swing about every {period} s. "
+        "The picture shows the steady flow that it swings around. For a flow that settles, take a smaller temperature difference.",
+        "ru": "Важно: в жизни жидкость здесь не успокоится, течение будет колебаться примерно раз в {period} с. На картинке "
+        "установившееся течение, вокруг которого оно колеблется. Чтобы течение устоялось, возьмите меньшую разницу температур.",
+    },
+    "leans_warm": {
+        "en": "Important: a real flow like this will not keep this form. From the slightest disturbance the fluid starts to turn another way.",
+        "ru": "Важно: в жизни такое течение не сохранит эту форму. От малейшего толчка жидкость закрутится по-другому.",
+    },
+    "still": {
+        "en": "The fluid hardly moves here: the heating is too weak or has the wrong direction for that, and heat only spreads through it.",
+        "ru": "Жидкость здесь почти не движется: нагрев для этого слишком слабый или направлен не так, и тепло просто расходится по ней.",
+    },
+    "other_flow": {
+        "en": "More than one steady flow is possible here, for example turning the other way. The network found one of them, and it was checked against that one.",
+        "ru": "Здесь возможно больше одного установившегося течения, например с вращением в другую сторону. Нейросеть нашла одно из них, с ним она и сверена.",
+    },
     "leans": {
         "en": "Important: a real flow like this will not keep this form. A small push makes it lean, usually to one of the walls. "
         "For a flow that keeps its form, lower the speed or raise the viscosity.",
@@ -309,6 +327,15 @@ _TEXTS = {
     "reynolds": {
         "en": "  Reynolds number: {value}",
         "ru": "  Число Рейнольдса: {value}",
+    },
+    "rayleigh": {
+        "en": "  Rayleigh number: {value} (how strongly the warm fluid rises)",
+        "ru": "  Число Рэлея: {value} (насколько сильно поднимается тёплая жидкость)",
+    },
+    "hint_cooler": {"en": "a smaller temperature difference", "ru": "меньшую разницу температур"},
+    "one_network": {
+        "en": "With expansion one network finds the flow and the temperature together, so heat={{...}} has nothing to set. Give the settings directly to solve().",
+        "ru": "С коэффициентом расширения одна нейросеть находит и течение, и температуру, поэтому heat={{...}} не нужно. Передайте настройки прямо в solve().",
     },
     "hint_slower": {"en": "a slower flow or more points", "ru": "более медленный поток или больше точек"},
     "show_speed": {"en": "fluid enters at speed {value}", "ru": "жидкость втекает со скоростью {value}"},
@@ -426,6 +453,24 @@ _TEXTS = {
         "ru": "Видеокарте не хватило памяти. Возьмите меньше нейронов или точек либо считайте на процессоре.",
     },
     "on_card": {"en": "{steps}, on the graphics card {card}", "ru": "{steps}, на видеокарте {card}"},
+    "rises_without_heat": {
+        "en": "expansion tells how warm fluid rises, so temperatures are needed too. Give at least two groups different temperatures.",
+        "ru": "Коэффициент расширения говорит, как поднимается тёплая жидкость, поэтому нужны и температуры. Задайте хотя бы двум группам разные температуры.",
+    },
+    "rises_flat_only": {
+        "en": "Warm fluid that rises by itself is computed only in flat shapes so far (x and y, without z).",
+        "ru": "Подъём тёплой жидкости пока считается только в плоских формах (x и y, без z).",
+    },
+    "no_outside_temperature": {
+        "en": "The shape is open, so say how warm the fluid outside is: outside_temperature=20.",
+        "ru": "Форма открыта, поэтому укажите температуру жидкости снаружи: outside_temperature=20.",
+    },
+    "not_steady_warm": {
+        "en": "No steady flow was found at a Rayleigh number of {value}: the usual calculation got only to about {found}. "
+              "The warm fluid probably never comes to rest there. Take a smaller temperature difference, a smaller shape or a thicker fluid.",
+        "ru": "Для числа Рэлея {value} установившееся течение не найдено: обычный расчёт дошёл примерно до {found}. "
+              "Скорее всего, тёплая жидкость там не успокаивается. Возьмите меньшую разницу температур, меньший размер или более вязкую жидкость.",
+    },
     "no_card": {
         "en": "No NVIDIA graphics card was found, or its driver is too old. Update the driver from nvidia.com or compute on the processor.",
         "ru": "Видеокарта NVIDIA не найдена, или её драйвер слишком старый. Обновите драйвер с nvidia.com или считайте на процессоре.",
@@ -478,6 +523,8 @@ _TEXTS = {
     "residual_sensors": {"en": "sensors", "ru": "датчики"},
     "residual_passes": {"en": "fluid through the outline", "ru": "расход через границу"},
     "residual_leaves": {"en": "outlet", "ru": "выход"},
+    "residual_warmth": {"en": "temperature on the outline", "ru": "температура на границе"},
+    "residual_leaves_warm": {"en": "temperature at the openings", "ru": "температура в проёмах"},
     "stage_adam": {"en": "Adam", "ru": "Adam"},
     "stage_lbfgs": {"en": "L-BFGS", "ru": "L-BFGS"},
     "stage_polish": {"en": "L-BFGS, final", "ru": "L-BFGS, доводка"},

@@ -200,6 +200,20 @@ def test_training_points_are_shown_and_used(page):
     assert page.finish(page.post("/solve", order | {"placing": placing})["job"])["state"] == "done"
 
 
+def test_rising_fluid_on_the_page(page):
+    example, order = page.order("convection", "flow", rises=True)
+    assert example["rises"] and float(example["fields"]["expansion"]) > 0
+    begun = page.post("/solve", order)
+    assert begun["rayleigh"] == pytest.approx(23297, rel=0.01) and "reynolds" not in begun
+    report = page.finish(begun["job"])
+    assert report["state"] == "done", report["message"]
+    assert report["networks"] == 1 and set(report["errors"]) == {"velocity", "pressure", "temperature"}
+    assert page.get("/convergence.png", job=begun["job"]).startswith(b"\x89PNG")
+    order["conditions"][0] = {"group": "pipe", "type": "outlet", "value": ""}
+    order["fields"] |= {"outside_temperature": "21,5"}
+    assert page.server.workshop._problem(order)._rest == 21.5
+
+
 def test_solid_flow_on_the_page(page, monkeypatch):
     monkeypatch.setattr("easypinn.solid_flow._REFINED", 0)  # one classical answer is enough here
     example, order = page.order("solid_flow", task="flow")

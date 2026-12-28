@@ -29,7 +29,7 @@ from .messages import EasyPinnError, fail, set_language, text
 from .placing import Placing
 from .result import COLORS
 from .shape import CARRIED_OUTLINE, SENSOR_OUTLINE, SENSOR_WEIGHT, Flux, PoissonShape, read_conditions, read_sensors
-from .template import make_channel_template, make_flow_template, make_sensor_template, make_template
+from .template import make_channel_template, make_convection_template, make_flow_template, make_sensor_template, make_template
 from .training import FLOW_QUALITY, HEAT_QUALITY, QUALITY, SOLID_FLOW_QUALITY, SOLID_HEAT_QUALITY, sample, settings_for, watching
 
 _LIMIT = 50  # megabytes in one request
@@ -49,8 +49,12 @@ EXAMPLES = {
 SOLID_FLOW_EXAMPLE = (lambda folder, quiet: make_flow_template(folder, dimensions=3, quiet=quiet), {
     "viscosity": "0.05", "density": "1", "conductivity": "0.05", "heat_capacity": "1",
 })
+# Air, with its real numbers.
+CONVECTION_EXAMPLE = (make_convection_template, {
+    "viscosity": "0.000018", "density": "1.2", "conductivity": "0.026", "heat_capacity": "1005", "expansion": "0.0032", "gravity": "9.81",
+})
 SENSOR_EXAMPLE = (make_sensor_template, {"conductivity": "?", "source": "0"})
-_TASKS = {**EXAMPLES, "solid_flow": SOLID_FLOW_EXAMPLE, "sensors": SENSOR_EXAMPLE}  # "sensors" is the task "solid" with measurements
+_TASKS = {**EXAMPLES, "solid_flow": SOLID_FLOW_EXAMPLE, "convection": CONVECTION_EXAMPLE, "sensors": SENSOR_EXAMPLE}  # "sensors" is the task "solid" with measurements
 
 
 class _Stopped(Exception):
@@ -176,7 +180,7 @@ class Workshop:
         """The conditions file as {group: {type: value}}, to fill in the table on the page."""
         shape, file = self._shape(key), self._keep(name, content)
         found = {}
-        if task in ("flow", "solid_flow"):
+        if task in ("flow", "solid_flow", "convection"):
             found = read_flow_conditions(file)
         else:
             for group, condition in read_conditions(file).items():
@@ -208,7 +212,7 @@ class Workshop:
         out |= self.load_conditions(out["shape"], task, "conditions.csv", (folder / "conditions.csv").read_bytes())
         if task == "sensors":
             out["measured"] = self.load_sensors(out["shape"], "sensors.csv", (folder / "sensors.csv").read_bytes())
-        return out | {"fields": fields}
+        return out | {"fields": fields, "rises": task == "convection"}
 
     def example_file(self, task, name):
         folder = self._folder / secrets.token_hex(8)
@@ -231,6 +235,10 @@ class Workshop:
             options = {"viscosity": amount("viscosity"), "density": amount("density")}
             if order.get("heat"):
                 options |= {"conductivity": amount("conductivity"), "heat_capacity": amount("heat_capacity")}
+                if order.get("rises"):
+                    options |= {"expansion": amount("expansion"), "gravity": amount("gravity")}
+                    if str(given.get("outside_temperature", "")).strip():
+                        options["outside_temperature"] = amount("outside_temperature")
             return FlowShape(shape, conditions, **options)
         looked_for = str(given.get("conductivity", "")).strip() == "?"
         options = {"conductivity": "?" if looked_for else amount("conductivity"), "source": _formula(given.get("source", ""))}
@@ -248,7 +256,7 @@ class Workshop:
         options = {"quality": order["quality"], "seed": int(_number("seed", order.get("seed") or "0"))}
         options |= _settings(order.get("settings", {})) | _placing(order.get("placing", {}))
         networks = 1
-        if order["task"] == "flow" and order.get("heat"):
+        if order["task"] == "flow" and order.get("heat") and not order.get("rises"):
             options["heat"], networks = _settings(order.get("heat_settings", {})), 2
         with self._lock:
             if self._job and self._job.state == "running":
@@ -262,7 +270,8 @@ class Workshop:
             self._job = _Job(problem, options, networks)
         out = {"job": self._job.id}
         if order["task"] == "flow":
-            out["reynolds"] = problem.reynolds
+            rises = getattr(problem, "rayleigh", None)
+            out |= {"reynolds": problem.reynolds} if rises is None else {"rayleigh": rises}
         return out
 
     def _find(self, key):

@@ -110,6 +110,30 @@ def make_flow_template(folder=".", dimensions=2, quiet=False):
         print(text("template", points=points, conditions=conditions))
 
 
+def make_convection_template(folder=".", quiet=False):
+    """Write points.csv and conditions.csv for FlowShape with expansion: a hot pipe in a cool closed box 2 x 2 cm.
+
+    Nothing blows: the air itself rises above the pipe and sinks along the walls.
+    """
+    points, conditions = _new_files(folder)
+    size, radius, parts = 0.02, 0.004, 20
+    center, step = np.array([size / 2, size / 2]), size / parts
+    along = np.linspace(0, size, parts + 1)
+    rows = [(x, y, "box") for x in (0.0, size) for y in along] + [(x, y, "box") for y in (0.0, size) for x in along[1:-1]]
+    for ring, count in ((1.0, 36), (1.2, 36), (1.5, 36)):
+        angles = 2 * np.pi * (np.arange(count) + (ring == 1.2) / 2) / count
+        rows += [(*(center + ring * radius * np.array([np.cos(a), np.sin(a)])), "pipe" if ring == 1 else "") for a in angles]
+    places = qmc.Sobol(2, scramble=True, seed=0).random(1024) * size
+    clear = cKDTree(np.array([row[:-1] for row in rows])).query(places)[0] > 0.6 * step
+    clear &= np.hypot(*(places - center).T) > 1.5 * radius
+    rows += [(*place, "") for place in places[clear][:600]]
+    _write(points, ["x", "y", "group"], [(f"{x:.5g}", f"{y:.5g}", name) for x, y, name in rows])
+    _write(conditions, ["group", "type", "value"], [
+        ("pipe", "wall", ""), ("pipe", "temperature", 50), ("box", "wall", ""), ("box", "temperature", 20)])
+    if not quiet:
+        print(text("template", points=points, conditions=conditions))
+
+
 def _ball_in_channel():
     center, radius, parts = np.array([0.7, 0.5, 0.5]), 0.2, 8
     axes = [np.linspace(0, 2, 2 * parts + 1), *[np.linspace(0, 1, parts + 1)] * 2]
