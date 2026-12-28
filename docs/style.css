@@ -22,6 +22,7 @@ canvas { display: block; } figure { margin: 0; }
 
 .spoken { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .hero { background: var(--deep); color: #fff; overflow: hidden; }
+.version { margin-top: 16px; font-size: 16px; color: #dccbe3; } .version b { color: #fff; margin-right: 10px; } .version a { color: var(--sun); text-underline-offset: 4px; }
 nav, .claim { padding-inline: max(16px, 4vw); } nav { display: flex; flex-wrap: wrap; gap: 0 28px; padding-block: 14px; } nav a { color: #fff; text-decoration: none; padding: 10px 0; } nav a:hover { text-decoration: underline; text-underline-offset: 5px; } nav a:last-child { margin-left: auto; }
 .claim { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 20px 6vw; align-items: end; padding-block: clamp(14px, 2.4vh, 36px) 22px; } .claim > div { display: grid; gap: 20px; } .claim p { max-width: 46ch; color: #ecdff1; }
 .word { position: relative; } #word { width: 100%; aspect-ratio: 2.65; max-height: 64svh; touch-action: pan-y; cursor: crosshair; }
