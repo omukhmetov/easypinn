@@ -234,6 +234,20 @@ def test_heating_over_time_on_the_page(page):
     assert not page.server.workshop._problem(order | {"timed": False}).time_dependent
 
 
+def test_heat_in_a_flow_over_time_on_the_page(page):
+    example, order = page.order("carried_heating", "carried", timed=True)
+    assert example["timed"]
+    order["settings"] |= {"moments": "4", "newton_steps": "3"}
+    walls = next(row for row in order["conditions"] if row["group"] == "walls")
+    walls["value"] = "100; 300: 20"
+    begun = page.post("/solve", order)
+    assert begun["networks"] == ["temperature@1", "temperature@2"]
+    report = page.finish(begun["job"])
+    assert report["state"] == "done", report["message"]
+    assert report["time"] == 600 and [part["name"] for part in report["training"]] == begun["networks"]
+    assert page.get("/convergence.png", job=begun["job"]).startswith(b"\x89PNG")
+
+
 def test_solid_flow_on_the_page(page, monkeypatch):
     monkeypatch.setattr("easypinn.solid_flow._REFINED", 0)  # one classical answer is enough here
     example, order = page.order("solid_flow", task="flow")

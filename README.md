@@ -117,13 +117,29 @@ On the page choose "Over time" in the step with the material, or press "Example:
 moment.
 
 - `initial` is a number, or a formula like `"20 + 5*x"`. `time` is in seconds if the other numbers are in SI units.
-- The temperatures and fluxes from `conditions.csv` act suddenly from the first moment and stay the same afterwards. If the outline has another
+- The temperatures and fluxes from `conditions.csv` act from the first moment on. If the outline has another
   temperature than the part at the start, the jump is real: heat enters very fast at first.
 - A shape on which only fluxes are given is allowed here, because the start fixes the level of the temperature.
 - One network sees the place and the logarithm of time, and gets a textbook hint: how heat enters a thick wall. The balance of heat
   is checked at 16 moments together in a flat shape and at 10 in a solid; `moments=24` changes that. Each needs at least 10 points.
 - The start holds exactly, so it has no weight among the settings.
-- Not together with `velocity` or `sensors`, and flows do not change with time yet.
+- It works with a given `velocity` too, see the next section. The velocity itself does not change with time.
+- What works over time: solids and heat in a given flow, flat and 3D. What does not yet: `FlowShape` (the flow itself, natural convection included) and `sensors`.
+
+### Conditions that change with time
+
+A temperature or a flux on the outline and the heat source may change. In `conditions.csv`, on the page and in Python write
+
+```
+20; 600: 100; 1200: 20
+```
+
+for a value that is 20 at first, 100 from second 600 on, and 20 again from second 1200 on: a heater that runs for ten minutes. In Python
+`{0: 20, 600: 100, 1200: 20}` means the same. A formula with the time `t` in seconds works as well, for example `20 + 10*sin(2*pi*t/86400)` for
+day and night, also as one of the values between the semicolons.
+
+Whenever something changes at once, a new stage begins with a network of its own, which starts from what the last one has found. A long
+swing up and down is cut into stages too. So the calculation takes as many times longer as there are stages, at most 20.
 
 ## Heat in a flow
 
@@ -142,6 +158,14 @@ problem = PoissonShape("channel/points.csv", "channel/conditions.csv",
 
 In `conditions.csv` write the type `inlet` and a temperature for the inlet, and `outlet` without a value for the outlet.
 The equation is density · heat_capacity · (velocity · grad u) − conductivity · Δu = source.
+
+With `time` and `initial` it shows how the fluid warms up, or how a warm front moves through the channel. The rest is as in
+[Heating and cooling over time](#heating-and-cooling-over-time):
+
+```python
+problem = PoissonShape("channel/points.csv", "channel/conditions.csv", velocity=("0.015*(1-4*y^2)", 0),
+                       density=1000, heat_capacity=1, conductivity=1, time=600, initial=20)
+```
 
 ## Finding an unknown number from sensors
 
@@ -482,15 +506,25 @@ The last column is the error at the end. Taken as a share of how much the temper
 
 | Case | Worst moment, % | At the end, % |
 | --- | --- | --- |
-| Steel plate with a hot hole, the template, one hour | 0.8 | 0.7 |
-| The same in `fast` mode, 21 s | 1.6 | 1.6 |
-| Square at 1 whose whole outline is suddenly at 0 | 0.8 | 0.5 |
-| Square heated by a flux through one side | 0.3 | 0.3 |
-| Square with a heat source inside | 1.2 | 0.5 |
-| Square that starts with a wave of three hot and cold spots | 3.3 | 1.6 |
-| 3D steel block with a hole, the template, one hour | 7.6 | 1.7 |
+| Steel plate with a hot hole, the template, one hour | 0.8 | 0.5 |
+| The same in `fast` mode, 29 s | 1.0 | 1.0 |
+| Square at 1 whose whole outline is suddenly at 0 | 0.6 | 0.3 |
+| Square heated by a flux through one side | < 0.1 | < 0.1 |
+| Square with a heat source inside | 0.4 | 0.4 |
+| Square that starts with a wave of three hot and cold spots | 1.4 | 1.4 |
+| 3D steel block with a hole, the template, one hour | 7.6 | 1.6 |
+| Heater switched on for a while and off again, 3 stages, `fast` mode | 0.5 | |
+| Day and night on one side, `fast` mode | 0.5 | |
+| Outline that warms up evenly, `fast` mode | 0.4 | |
+| Warm front in a stream, Peclet number 100 | 1.1 | |
+| Channel with walls that become hot, Peclet number 100 | 1.2 | |
+| The same, three times as long | 1.5 | |
+| Cold fluid enters between hot walls | 2.9 | |
+| Channel whose walls give off a heat flux | 1.0 | |
+| Warm fluid enters for a while, 3 stages | 1.1 | |
+| 3D channel, walls become hot, 13 min | 2.4 | |
 
-The last case shows the limit. After 36 seconds heat has come 4 cm into the block, but the points in the file are 8 cm apart, too far even for
+The 3D block shows the limit. After 36 seconds heat has come 4 cm into the block, but the points in the file are 8 cm apart, too far even for
 the reference calculation: the result says that it can be off by several percent itself. From 6 minutes on the error is below 3%. When only the start is
 inaccurate, the result says from which moment on it is better.
 For a cube with an exact solution, the network was closer to it than the reference: 0.5 to 1.2% off.

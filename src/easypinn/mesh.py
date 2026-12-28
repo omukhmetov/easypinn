@@ -201,6 +201,14 @@ def interpolate(nodes, cells, values, places):
     return np.array(out)
 
 
+def upwind(speed, slopes):
+    """For each cell how fast the flow passes its hat functions, and how much they lean against it (SUPG)."""
+    along = np.einsum("tk,tki->ti", speed, slopes)
+    reach = 2 / np.maximum(np.abs(along).sum(1), 1e-300)  # crossing time of the cell
+    half = np.minimum((speed**2).sum(1) * reach / 4, 1e6)
+    return along, reach / 2 * np.where(half > 1e-3, 1 / np.tanh(np.maximum(half, 1e-3)) - 1 / np.maximum(half, 1e-3), half / 3)
+
+
 def finite_elements(nodes, cells, source, fixed, fluxes, drift=None):
     """Solve -laplacian(u) + drift . grad(u) = source with linear finite elements.
 
@@ -220,11 +228,7 @@ def finite_elements(nodes, cells, source, fixed, fluxes, drift=None):
     push = (heat * size / count)[:, None] * np.ones(count)
     if drift is not None:
         # Streamline upwinding (SUPG) keeps a fast flow free of false ripples.
-        speed = drift(corners.mean(1)) if callable(drift) else drift[cells].mean(1)
-        along = np.einsum("tk,tki->ti", speed, slopes)
-        reach = 2 / np.maximum(np.abs(along).sum(1), 1e-300)  # crossing time of the cell
-        half = np.minimum((speed**2).sum(1) * reach / 4, 1e6)
-        delay = reach / 2 * np.where(half > 1e-3, 1 / np.tanh(np.maximum(half, 1e-3)) - 1 / np.maximum(half, 1e-3), half / 3)
+        along, delay = upwind(drift(corners.mean(1)) if callable(drift) else drift[cells].mean(1), slopes)
         local += (along[:, None, :] / count + delay[:, None, None] * along[:, :, None] * along[:, None, :]) * size[:, None, None]
         push = push + (delay * heat * size)[:, None] * along
     rows, columns = np.repeat(cells, count, axis=1).ravel(), np.tile(cells, count).ravel()

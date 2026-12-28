@@ -188,7 +188,7 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; overf
           <label class="check" id="rises_line"><input type="checkbox" id="rises"><span data-t="rises"></span></label>
           <p class="note" id="rises_note" data-t="rises_note"></p>
           <div id="rows"></div>
-          <p class="note" data-t="edges_note"></p>
+          <p class="note" data-t="edges_note"></p><p class="note" id="edges_time" data-t="edges_time"></p>
           <div class="row">
             <label class="file"><span data-t="load_conditions"></span><input type="file" id="conditions" accept=".csv,.txt"></label>
             <button type="button" class="plain" id="save_conditions" data-t="save_conditions"></button>
@@ -301,10 +301,11 @@ const WORDS = {
     carried: "Тепло в потоке с известной скоростью", carried_note: "Скорость жидкости вы задаёте сами",
     flow: "Течение и тепло", flow_note: "Программа сама найдёт скорость, давление и температуру. Плоская или объёмная форма, установившееся течение",
     shape: "Форма", shape_note: "Файл CSV со столбцами x, y, group (и z для объёмной формы), координаты в метрах. У точек на границе имя группы, у точек внутри пусто.",
-    load_points: "Загрузить points.csv", example: "Открыть готовый пример", solid_example: "Объёмный пример", heating_example: "Пример: нагрев плиты за час", steady: "Установившийся режим", over_time: "Во времени", time_note: "Температуры и потоки на границе действуют с первого мгновения и дальше не меняются. Ответ показывает, как деталь нагревается или остывает.", initial: "Начальная температура", time: "Сколько времени считать", u_initial: "°C", t_s: "с", t_min: "мин", t_h: "ч", moments: "Моменты времени", moment: "Момент", play: "Показать по времени", pause: "Остановить показ", until: "Когда станет", ask_until: "Узнать", reached: t => `Впервые станет такой через ${t}.`, not_reached: "До конца расчёта такой температуры здесь не будет.", save_film: "Скачать анимацию (GIF)", v_over_time: "График по времени", at_place: "В точке", samples: "Образцы файлов для Excel:",
+    load_points: "Загрузить points.csv", example: "Открыть готовый пример", solid_example: "Объёмный пример", heating_example: "Пример: нагрев плиты за час", carried_heating_example: "Пример: стенки канала стали горячими", steady: "Установившийся режим", over_time: "Во времени", time_note: "Условия на границе действуют с первого мгновения. Они и источник тепла могут меняться со временем: как это записать, сказано в шаге «Условия на границе».", initial: "Начальная температура", time: "Сколько времени считать", u_initial: "°C", t_s: "с", t_min: "мин", t_h: "ч", moments: "Моменты времени", moment: "Момент", play: "Показать по времени", pause: "Остановить показ", until: "Когда станет", ask_until: "Узнать", reached: t => `Впервые станет такой через ${t}.`, not_reached: "До конца расчёта такой температуры здесь не будет.", save_film: "Скачать анимацию (GIF)", v_over_time: "График по времени", at_place: "В точке", samples: "Образцы файлов для Excel:",
     rises: "Тёплая жидкость поднимается сама (естественная конвекция)", rises_note: "Сила тяжести направлена вниз по y. «Открыто» означает проём: там жидкость может и войти, и выйти. Пока только плоские формы и установившееся течение.", opening: "открыто", convection_example: "Пример: горячая труба в коробке",
     expansion: "Тепловое расширение", gravity: "Сила тяжести", outside_temperature: "Температура снаружи", u_expansion: "1/К", u_gravity: "м/с²", u_outside_temperature: "°C", as_entering: "как у входящей", by_heating: "по нагреву", rayleigh: r => `Число Рэлея: ${r}.`, r_warmth: "температура на границе", r_leaves_warm: "температура в проёмах",
     edges: "Условия на границе", with_heat: "Считать и температуру", group: "Группа", kind: "Условие", value: "Значение",
+    edges_time: "Значение может меняться со временем: 20; 600: 100; 1200: 20 значит сначала 20, с 600-й секунды 100, с 1200-й снова 20. Можно и формулу с временем t в секундах: 20+10*sin(t/600).",
     edges_note: "Значение: число или формула с координатами, например 20+5*x или 6*y*(1-y), где координаты в метрах.",
     load_conditions: "Заполнить из conditions.csv", save_conditions: "Скачать эти условия",
     temperature: "температура", flux: "поток тепла", insulated: "теплоизоляция", in_file: "значения из файла",
@@ -312,7 +313,7 @@ const WORDS = {
     next: "Дальше", optional: "По желанию", empty_note: "Можно перетащить файл прямо сюда. Готовый пример заполнит всё сам, останется нажать «Рассчитать».",
     m_shape: "Форма", m_points: "Точки обучения", m_result: "Результат", s_groups: (n, left) => left ? `осталось выбрать: ${left}` : `групп: ${n}`, s_empty: n => `осталось заполнить: ${n}`, s_changed: n => n ? `изменено настроек: ${n}` : "обычные настройки", s_none: "не заданы",
     m_convergence: "Сходимость", c_loss: "Loss", c_loss_note: "одно число, которое уменьшает обучение", c_residuals: "Residual (невязка)", c_residuals_note: "насколько ещё не выполнено каждое условие", c_step: "шаг", c_target: "цель",
-    n_flow: "Нейросеть для течения", n_temperature: "Нейросеть для температуры", c_waits: "Начнётся после первой сети",
+    stage_in_time: "этап", n_flow: "Нейросеть для течения", n_temperature: "Нейросеть для температуры", c_waits: "Начнётся после первой сети",
     r_equation: "баланс тепла", r_forces: "баланс сил", r_outline_flow: "скорость на границе", r_outline_temperature: "температура на границе", r_flux: "поток тепла на границе", r_sensors: "датчики", r_passes: "расход через границу", r_leaves: "выход",
     g_adam: "Adam", g_lbfgs: "L-BFGS", g_polish: "L-BFGS, доводка", g_start: "Ньютон, плавный старт", g_newton: "Ньютон",
     c_how: "Чем ниже линии, тем лучше. Шкала логарифмическая: соседние деления различаются в 10 раз или больше.", c_jumps: "Небольшие скачки вверх нормальны: каждые 5 шагов сеть получает новые точки, а при плавном старте движение жидкости включается постепенно.",
@@ -340,7 +341,7 @@ const WORDS = {
     activation: "Функция активации", outline_weight: "Вес условий на границе", equation_weight: "Вес уравнения, ×", passes_weight: "Вес расхода через границу, ×", outlet_weight: "Вес условия на выходе, ×", weights_note: "Веса показывают, какие ошибки обучение исправляет в первую очередь. Со знаком ×: во сколько раз больше обычного, 1 ничего не меняет. Меняйте понемногу, в 2–3 раза, и сравнивайте ошибку: слишком большой или маленький вес портит ответ.", seed: "Номер попытки", as_usual: "обычная",
     go: "Рассчитать", empty: "Здесь появится ваша форма",
     stop: "Остановить", stopped: "Расчёт остановлен", stopping: "Останавливаю",
-    working: (n, of, p) => (of > 1 ? (n == 1 ? "Считаю течение" : "Считаю температуру") : "Считаю") + `: ${p}%`, checking: "Проверяю ответ обычным методом",
+    working: (n, of, p) => (of > 1 ? (asked?.timed ? `Считаю этап ${n} из ${of}` : n == 1 ? "Считаю течение" : "Считаю температуру") : "Считаю") + `: ${p}%`, checking: "Проверяю ответ обычным методом",
     good: "Результату можно верить", approximate: "Результат приблизительный", bad: "Результату верить нельзя",
     w_good: e => `Отличие от контрольного расчёта ${e}.`,
     w_approximate: (e, steps) => `Отличие от контрольного расчёта ${e}. Чтобы получить точнее, выберите высокую точность или увеличьте число шагов ${steps}.`,
@@ -364,10 +365,11 @@ const WORDS = {
     carried: "Heat in a flow of known speed", carried_note: "You give the speed of the fluid",
     flow: "Flow and heat", flow_note: "Speed, pressure and temperature are found for you. A flat or 3D shape, steady flow",
     shape: "Shape", shape_note: "A CSV file with columns x, y, group (and z for a 3D shape), coordinates in meters. Points on the outline have a group name; for points inside it is empty.",
-    load_points: "Load points.csv", example: "Open a ready example", solid_example: "3D example", heating_example: "Example: a plate heats up for an hour", steady: "Steady state", over_time: "Over time", time_note: "Temperatures and fluxes on the outline hold from the first moment on and do not change. The answer shows how the part heats up or cools down.", initial: "Temperature at the start", time: "How long to compute", u_initial: "°C", t_s: "s", t_min: "min", t_h: "h", moments: "Moments in time", moment: "Moment", play: "Play", pause: "Pause", until: "When does it reach", ask_until: "Find out", reached: t => `It is first reached after ${t}.`, not_reached: "This temperature is not reached here before the end.", save_film: "Download the animation (GIF)", v_over_time: "Graph over time", at_place: "At", samples: "Sample files for Excel:",
+    load_points: "Load points.csv", example: "Open a ready example", solid_example: "3D example", heating_example: "Example: a plate heats up for an hour", carried_heating_example: "Example: the walls of a channel become hot", steady: "Steady state", over_time: "Over time", time_note: "The conditions on the outline hold from the first moment on. They and the heat source may change with time: the step “Conditions on the outline” says how to write that.", initial: "Temperature at the start", time: "How long to compute", u_initial: "°C", t_s: "s", t_min: "min", t_h: "h", moments: "Moments in time", moment: "Moment", play: "Play", pause: "Pause", until: "When does it reach", ask_until: "Find out", reached: t => `It is first reached after ${t}.`, not_reached: "This temperature is not reached here before the end.", save_film: "Download the animation (GIF)", v_over_time: "Graph over time", at_place: "At", samples: "Sample files for Excel:",
     rises: "Warm fluid rises by itself (natural convection)", rises_note: "Gravity points down, against y. An opening lets the fluid both in and out. Flat shapes and steady flow only, so far.", opening: "open", convection_example: "Example: hot pipe in a box",
     expansion: "Thermal expansion", gravity: "Gravity", outside_temperature: "Temperature outside", u_expansion: "1/K", u_gravity: "m/s²", u_outside_temperature: "°C", as_entering: "as entering", by_heating: "by heating", rayleigh: r => `Rayleigh number: ${r}.`, r_warmth: "temperature on the outline", r_leaves_warm: "temperature at the openings",
     edges: "Conditions on the outline", with_heat: "Compute the temperature too", group: "Group", kind: "Condition", value: "Value",
+    edges_time: "A value may change with time: 20; 600: 100; 1200: 20 means at first 20, from second 600 on 100, from second 1200 on 20 again. A formula with the time t in seconds works too: 20+10*sin(t/600).",
     edges_note: "A value is a number or a formula with coordinates, such as 20+5*x or 6*y*(1-y), with coordinates in meters.",
     load_conditions: "Fill in from conditions.csv", save_conditions: "Download these conditions",
     temperature: "temperature", flux: "heat flux", insulated: "insulated", in_file: "values from the file",
@@ -375,7 +377,7 @@ const WORDS = {
     next: "Next", optional: "If you like", empty_note: "You can drop the file right here. A ready example fills in everything: just press Calculate.",
     m_shape: "Shape", m_points: "Training points", m_result: "Result", s_groups: (n, left) => left ? `left to choose: ${left}` : `groups: ${n}`, s_empty: n => `left to fill in: ${n}`, s_changed: n => n ? `settings changed: ${n}` : "usual settings", s_none: "none",
     m_convergence: "Convergence", c_loss: "Loss", c_loss_note: "the one number that training makes smaller", c_residuals: "Residuals", c_residuals_note: "how far each condition still is from being met", c_step: "step", c_target: "target",
-    n_flow: "Network for the flow", n_temperature: "Network for the temperature", c_waits: "Starts after the first network",
+    stage_in_time: "stage", n_flow: "Network for the flow", n_temperature: "Network for the temperature", c_waits: "Starts after the first network",
     r_equation: "balance of heat", r_forces: "balance of forces", r_outline_flow: "speed on the outline", r_outline_temperature: "temperature on the outline", r_flux: "heat flux on the outline", r_sensors: "sensors", r_passes: "fluid through the outline", r_leaves: "outlet",
     g_adam: "Adam", g_lbfgs: "L-BFGS", g_polish: "L-BFGS, final", g_start: "Newton, gentle start", g_newton: "Newton",
     c_how: "The lower the lines, the better. The scale is logarithmic: neighboring marks differ 10 times or more.", c_jumps: "Small jumps up are normal: every 5 steps the network gets new points, and during the gentle start the movement of the fluid is switched on little by little.",
@@ -403,7 +405,7 @@ const WORDS = {
     activation: "Activation", outline_weight: "Weight of the outline conditions", equation_weight: "Weight of the equation, ×", passes_weight: "Weight of the fluid through the outline, ×", outlet_weight: "Weight of the outlet condition, ×", weights_note: "The weights tell training which misses to repair first. With the sign ×: how many times the usual, 1 changes nothing. Change them a little, 2 or 3 times, and compare the error: a weight that is far too large or small spoils the answer.", seed: "Attempt number", as_usual: "usual",
     go: "Calculate", empty: "Your shape will appear here",
     stop: "Stop", stopped: "Calculation stopped", stopping: "Stopping",
-    working: (n, of, p) => (of > 1 ? (n == 1 ? "Computing the flow" : "Computing the temperature") : "Computing") + `: ${p}%`, checking: "Checking the answer with a classical method",
+    working: (n, of, p) => (of > 1 ? (asked?.timed ? `Computing stage ${n} of ${of}` : n == 1 ? "Computing the flow" : "Computing the temperature") : "Computing") + `: ${p}%`, checking: "Checking the answer with a classical method",
     good: "You can trust this result", approximate: "The result is approximate", bad: "Do not trust this result",
     w_good: e => `Difference from the reference calculation: ${e}.`,
     w_approximate: (e, steps) => `Difference from the reference calculation: ${e}. For a better answer choose high accuracy or more ${steps} steps.`,
@@ -429,13 +431,13 @@ const HEAT_NETWORK = ["layers", "neurons", "newton_steps", "points", "adam_steps
 const NETWORK = ["layers", "neurons", "adam_steps", "lbfgs_steps", "learning_rate", "activation", "outline_weight", "equation_weight"];
 const rising = () => task == "flow" && $("heat").checked && $("rises").checked && shape?.axes.length != 3;  // warm fluid moves by itself
 const open = () => shape?.groups.some(({ name }) => chosen[name]?.motion?.kind == "outlet");
-let overTime = false, unit = "min";  // whether the task "solid" is computed over time, and in what time is typed
+let overTime = false, unit = "min";  // whether the temperature is computed over time, and in what time is typed
 const UNITS = { s: 1, min: 60, h: 3600 };
-const timed = () => task == "solid" && overTime;
+const timed = () => task != "flow" && overTime;
 const seeking = () => !!sensors && task != "flow" && !timed();  // a number is looked for from the sensors
 const usualFor = kind => START.usual[(kind && shape?.axes.length == 3 ? "solid_" : "") + kind + "quality"][$("quality").value];
 const devices = () => seeking() ? [] : ["device"];  // that search always runs on the processor
-const usualKind = () => task == "flow" ? "flow_" : timed() ? "heating_" : seeking() ? "" : "heat_";
+const usualKind = () => task == "flow" ? "flow_" : timed() ? (task == "carried" ? "carried_heating_" : "heating_") : seeking() ? "" : "heat_";
 const shown = () => seeking() ? NETWORK : ["layers", "neurons", "newton_steps", ...(timed() ? ["moments"] : []), ...NETWORK.slice(2), ...(task == "flow" ? ["passes_weight", "outlet_weight"] : [])];
 const MOTION = () => ["wall", "speed", "outlet", ...shape.axes.map(axis => "velocity_" + axis)], HEAT = ["temperature", "flux", "insulated"];
 const SILENT = ["wall", "outlet", "insulated", "in_file", ""];
@@ -568,7 +570,7 @@ function drawTask() {
   const warm = task != "flow" || $("heat").checked;
   let names = FIELDS[task].filter(name => warm || !["conductivity", "heat_capacity"].includes(name));
   if (rising()) names = [...names, "expansion", "gravity", ...(open() ? ["outside_temperature"] : [])];
-  $("mode_line").hidden = task != "solid"; $("mode_note").hidden = !timed();
+  $("mode_line").hidden = task == "flow"; $("mode_note").hidden = $("edges_time").hidden = !timed();
   $("modes").replaceChildren(...["steady", "over_time"].map(name => el("label", {}, el("input", { type: "radio", name: "mode", value: name, checked: (name == "over_time") == overTime,
     onchange() { overTime = name == "over_time"; touched(); drawTask(); $("modes").querySelector(":checked").focus(); } }), T(name))));
   if (timed()) names = ["initial", "time", "conductivity", "density", "heat_capacity", "source"];
@@ -583,7 +585,7 @@ function drawTask() {
       el("input", { type: "text", name, placeholder: name == "outside_temperature" ? T("as_entering") : "", value: typed[task][name], oninput() { typed[task][name] = this.value; this.classList.remove("wrong"); touched(); } }));
   }));
   $("second").hidden = task != "flow" || !warm || rising();
-  $("solid_example").hidden = $("convection_example").hidden = task != "flow"; $("heating_example").hidden = task != "solid";
+  $("solid_example").hidden = $("convection_example").hidden = task != "flow"; $("heating_example").hidden = task == "flow"; $("heating_example").textContent = T(task == "carried" ? "carried_heating_example" : "heating_example");
   $("network_title").textContent = T(task == "flow" && warm && !rising() ? "flow_network" : "network");
   drawNetwork(); drawRows(); drawPlacing(); drawSummaries();
 }
@@ -861,7 +863,7 @@ const openExample = async kind => {
   catch (error) { openStep("s_shape"); $("points_problem").textContent = error.message; }
 };
 $("example").onclick = () => openExample(task);
-$("heating_example").onclick = () => openExample("heating");
+$("heating_example").onclick = () => openExample(task == "carried" ? "carried_heating" : "heating");
 $("solid_example").onclick = () => openExample("solid_flow");
 $("convection_example").onclick = () => openExample("convection");
 $("sensors").onchange = async event => {
@@ -968,6 +970,7 @@ $("form").onsubmit = async event => {
     asked = { shape, task, heat: warm, timed: timed(), rises: rising(), own, sensors: !!unknown, wall: rows.findLast(row => row.type == "wall")?.group };
     busy(true);
     const begun = await send("/solve", {}, JSON.stringify(order));
+    if (begun.networks) curves.names = begun.networks;
     job = begun.job; Object.assign(asked, { job, reynolds: begun.reynolds, rayleigh: begun.rayleigh });
     await follow();
   } catch (error) { busy(false); $("problem").textContent = error.message; }
@@ -994,7 +997,7 @@ function drawCurves() {
   const W = columns == 2 ? (wide - 36) / 2 : wide, H = Math.max(190, Math.min(420, ($("stage").clientHeight - (curves.over ? 190 : 90)) / curves.names.length - (several ? 80 : 52)));
   const parts = curves.names.map((network, number) => {
     const rows = curves.rows[number] || [], about = curves.training[number], out = el("div");
-    if (several) out.append(el("h3", { textContent: T("n_" + network) }));
+    if (several) out.append(el("h3", { textContent: T("n_" + network.split("@")[0]) + (network.includes("@") ? `, ${T("stage_in_time")} ${network.split("@")[1]}` : "") }));
     if (!rows.length) { if (number) out.append(el("p", { className: "note", textContent: T("c_waits") })); return out; }
     const last = rows.at(-1).step, end = Math.max(1, last, curves.over || curves.training.length > number + 1 ? 0 : about.steps), at = pointed?.number == number ? rows.reduce((a, b) => Math.abs(b.step - pointed.step) < Math.abs(a.step - pointed.step) ? b : a) : null, now = at || rows.at(-1);
     const names = Object.keys(rows[0]).filter(name => name in RESIDUALS), word = name => T("r_" + name + (name == "outline" ? "_" + network : ""));

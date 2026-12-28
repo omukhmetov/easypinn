@@ -84,6 +84,15 @@ class Cells:
         self.places = (SHARES[shape.dimensions] @ nodes[self.cells]).reshape(-1, corners - 1)
         system = np.concatenate([np.ones((len(self.cells), corners, 1)), nodes[self.cells]], axis=2)
         self.slopes = np.linalg.inv(system)[:, 1:, :]  # of the function that is 1 at one node
+        # What is lost in a cell belongs to its corners as near as it happens to them: for each corner
+        # but the last one, how much more than an even share of each place it gets, and who gets that.
+        self.tilts = SHARES[shape.dimensions][:, :-1] - 1 / corners
+        self.gives = np.repeat(np.eye(corners)[:-1, None] - np.eye(corners)[-1], len(self.cells), axis=1)
+
+    def means(self, rows):
+        """The table that Balance wants, with sources, link and uneven=gives: rows has a column for each place."""
+        rows = rows.unflatten(1, (-1, self.at_once))
+        return torch.cat([rows.mean(2), (rows[-1, :, :, None] * _tensor(self.tilts)).mean(1).T])
 
 
 class Balance(Part):
@@ -146,6 +155,10 @@ class Balance(Part):
     def weigh(self, misses):
         half = self._half if misses.dtype == DTYPE else self._rough
         return torch.cat([half @ part for part in misses.chunk(self._equations)])
+
+
+def _tensor(array):
+    return torch.tensor(np.asarray(array), dtype=DTYPE)
 
 
 def _sparse(table):

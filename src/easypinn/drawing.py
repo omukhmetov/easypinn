@@ -443,6 +443,12 @@ _RESIDUAL_COLORS = {
 }
 
 
+def _network_name(network):
+    """temperature@2 is the network for the second stage in time."""
+    name, _, stage = network.partition("@")
+    return text(f"network_{name}") + (f", {text('stage_in_time', number=stage)}" if stage else "")
+
+
 def draw_convergence(histories, save):
     """The loss and the residuals of every network at each step, on scales where each line up is ten times more."""
     import matplotlib.pyplot as plt
@@ -459,10 +465,10 @@ def draw_convergence(histories, save):
             for name, values, color in group:
                 label = None
                 if kind == "residual":
-                    label = text(f"residual_outline_{network}" if name == "outline" else f"residual_{name}")
+                    label = text(f"residual_outline_{network.partition('@')[0]}" if name == "outline" else f"residual_{name}")
                 axes.plot(steps, [value if value > 0 else np.nan for value in values], color=color, linewidth=1.6, label=label)
             axes.set_yscale("log")
-            axes.set_title(f"{text(f'network_{network}')}\n{text(title)}" if len(histories) > 1 else text(title), fontsize=10, loc="left", pad=20)
+            axes.set_title(f"{_network_name(network)}\n{text(title)}" if len(histories) > 1 else text(title), fontsize=10, loc="left", pad=20)
             axes.set_xlabel(text("convergence_step"))
             axes.set_xlim(steps[0], max(steps[-1], steps[0] + 1))
             axes.grid(axis="y", color="#e7e7e7", linewidth=0.8)

@@ -12,7 +12,7 @@ from . import mesh
 from .balance import Balance, Cells, Part
 from .begin import begin_flat, begin_solid
 from .geometry import Geometry
-from .inputs import DTYPE, field, number, require_finite
+from .inputs import DTYPE, field, number, require_finite, switches
 from .messages import fail, text
 from .placing import SETTINGS, Placing
 from .problem import Problem
@@ -135,8 +135,8 @@ class PoissonShape(PointsInside, Problem):
         flux of one group, and solve() finds it. See found, margin on the result.
     time: with it the temperature is found from the start until then, not the steady
         state: how the shape heats up or cools down. In seconds, if the rest is in SI units.
-        density and heat_capacity of the material then matter. Values on the outline
-        hold from the first moment on. See HeatingResult for what can be asked for.
+        density and heat_capacity of the material then matter. Values on the outline and
+        the source may change: "20; 600: 100" or a formula with t. See HeatingResult for what can be asked for.
     initial: the temperature at the start, a number or a string with x, y (and z).
     """
 
@@ -157,7 +157,7 @@ class PoissonShape(PointsInside, Problem):
         if time is not None:
             if initial is None:
                 fail("need_initial")
-            if velocity is not None or sensors is not None:
+            if sensors is not None:
                 fail("time_alone")
         self.geometry = shape = geometry if isinstance(geometry, Geometry) else Geometry(geometry)
         # Each axis is stretched to its own extent; long shapes get livelier inputs.
@@ -167,7 +167,10 @@ class PoissonShape(PointsInside, Problem):
         self.conductivity = 1.0 if self.unknown else number("conductivity", conductivity, positive=True)
         self.density = number("density", density, positive=True)
         self.heat_capacity = number("heat_capacity", heat_capacity, positive=True)
-        self._source = field("source", source, shape.axes)
+        self._given = shape.axes if time is None else (*shape.axes, "t")  # what values on the outline and sources depend on
+        self._source_over = field("source", source, self._given)
+        self._source = lambda *places: self._source_over(*self._then(places, 0))
+        self._switches = switches("source", source)
         self._velocity = None
         if velocity is not None:
             if isinstance(velocity, str) or not hasattr(velocity, "__len__") or len(velocity) != shape.dimensions:
@@ -321,6 +324,10 @@ class PoissonShape(PointsInside, Problem):
                 rise = max(rise, float(np.abs(flux).max()) * way * min(narrow, 100.0))
         return rise
 
+    def _then(self, places, moment):
+        """What a value on the outline or a source is asked with: the places, and the moment if it matters."""
+        return places if self.time is None else (*places, torch.full_like(places[0], moment))
+
     def _collect(self, boundary):
         """Turn conditions on groups into fixed node values and fluxes through faces."""
         shape = self.geometry
@@ -328,7 +335,7 @@ class PoissonShape(PointsInside, Problem):
             if name not in shape.groups:
                 fail("unknown_group", group=name, groups=", ".join(shape.groups))
         self._fixed, self._words, fluxes = {}, {}, {}
-        self._value_groups = []
+        self._value_groups, self._changing = [], ([], [])  # and how the values and the fluxes depend on time
         for name, members in shape.groups.items():
             condition = boundary.get(name)
             if condition is None:
@@ -336,21 +343,25 @@ class PoissonShape(PointsInside, Problem):
                 if any(value is None for value in values):
                     fail("no_condition", group=name)
                 self._words[name] = text("show_file")
+                self._changing[0].append((members, _constant(values)))
             elif isinstance(condition, Flux):
                 if isinstance(condition.value, str) and condition.value.strip() == "?":
                     if self.unknown:
                         fail("one_unknown")
                     self.unknown = name
-                    fluxes[name] = field(name, 1, shape.axes)
+                    fluxes[name] = field(name, 1, self._given)
                     self._words[name] = text("show_unknown_flux")
                     continue
-                fluxes[name] = field(name, condition.value, shape.axes)
+                fluxes[name] = field(name, condition.value, self._given)
+                self._switches += switches(name, condition.value)
                 insulated = condition.value == 0
                 self._words[name] = text("show_insulated" if insulated else "show_flux", value=condition.value)
                 continue
             else:
-                function = field(name, condition, shape.axes)
-                values = require_finite(name, function(*_tensor(shape.points[members].T))).tolist()
+                function = field(name, condition, self._given)
+                self._switches += switches(name, condition)
+                self._changing[0].append((members, function))
+                values = require_finite(name, function(*self._then(_tensor(shape.points[members].T), 0))).tolist()
                 self._words[name] = text("show_value", value=condition)
             self._value_groups.append(dict(zip(members, values)))
         for group in self._value_groups:
@@ -387,7 +398,8 @@ class PoissonShape(PointsInside, Problem):
                     if not len(chosen):
                         fail("not_visible", name=self.unknown_words())
                 if len(chosen):
-                    values = require_finite(name, fluxes[name](*_tensor(shape.nodes[chosen].mean(1).T)))
+                    values = require_finite(name, fluxes[name](*self._then(_tensor(shape.nodes[chosen].mean(1).T), 0)))
+                    self._changing[1].append((chosen, fluxes[name]))
                     self._fluxes.append((chosen, values.numpy() / self.conductivity))
         # Between two groups with given temperatures the temperature changes evenly.
         between = faces[~owned & np.isin(faces, list(self._fixed)).all(1)]
@@ -431,7 +443,7 @@ class PoissonShape(PointsInside, Problem):
         are put into the answer directly: a ramp where the change takes one edge
         between two groups, an angle where two groups share a point.
         """
-        self._jumps, self._ramps = [], []
+        self._jumps, self._ramps, self._jump_pairs, self._ramp_pairs = [], [], [], []
         shape = self.geometry
         if shape.dimensions == 3:
             return
@@ -475,6 +487,7 @@ class PoissonShape(PointsInside, Problem):
                     return  # the shape wraps around: the ramp would not be smooth in it
         jump = self._fixed[j] - self._fixed[i]
         self._ramps += [(first, along, outward, float(np.linalg.norm(last - first)), jump) for first, last in ramps]
+        self._ramp_pairs += [(i, j)] * len(ramps)
 
     def _add_angle(self, middle, outward, i, j):
         shape = self.geometry
@@ -495,11 +508,17 @@ class PoissonShape(PointsInside, Problem):
         start, end = angle(shape.nodes[i]), angle(shape.nodes[j])
         if abs(end - start) > 0.3:
             self._jumps.append((center, outward, jump / (end - start)))
+            self._jump_pairs.append((i, j))
 
-    def _sharp(self, *places):
-        """The part of the answer that carries the jumps, and its slopes along the axes."""
+    def _sharp(self, *places, grown=None):
+        """The part of the answer that carries the jumps, and its slopes along the axes.
+
+        grown: for each jump and each ramp how large it is, compared with usual.
+        """
+        grown = iter(grown or [1.0] * (len(self._jumps) + len(self._ramps)))
         total, slope_x, slope_y = (torch.zeros_like(places[0]) for _ in range(3))
         for (cx, cy), (ox, oy), rate in self._jumps:
+            rate = rate * next(grown)
             x, y = places[0] - cx, places[1] - cy
             total = total + rate * torch.atan2(-ox * y + oy * x, -ox * x - oy * y)
             square = x**2 + y**2
@@ -512,7 +531,7 @@ class PoissonShape(PointsInside, Problem):
             angle, other = torch.atan2(first, deep), torch.atan2(last, deep)
             least = (1e-4 * length) ** 2
             far, near = (torch.log(deep**2 + part**2 + least) / 2 for part in (first, last))
-            rate = jump / (math.pi * length)
+            rate = jump * next(grown) / (math.pi * length)
             total = total + rate * (deep * (near - far) - last * other + first * angle)
             inward, onward = rate * (near - far), rate * (angle - other)
             slope_x, slope_y = slope_x - ox * inward + ax * onward, slope_y - oy * inward + ay * onward
@@ -531,20 +550,23 @@ class PoissonShape(PointsInside, Problem):
         smooth = self._middle + self._scale * network(*self._to_unit(*place))
         return smooth + self._sharp(*place)[0] if self._jumps or self._ramps else smooth
 
-    def _held_places(self):
-        """Places with fixed values: inside the faces of each group and between groups, and lone points."""
+    def _held_places(self, groups=None):
+        """Places with fixed values: inside the faces of each group and between groups, and lone points.
+
+        groups: other values than usual, several for each node.
+        """
         size = self.geometry.dimensions
         near, rest = (0.75, 0.25) if size == 2 else (2 / 3, 1 / 6)
         shares = np.full((size, size), rest) + (near - rest) * np.eye(size)
         places, wanted = [], []
-        for group, faces in zip(self._value_groups, self._group_faces):
+        for group, faces in zip(groups or self._value_groups, self._group_faces):
             if len(faces):
-                corner_values = np.vectorize(group.get, otypes=[float])(faces)
+                corner_values = np.array([[group[node] for node in face] for face in faces.tolist()], float)
                 places.append((shares @ self.geometry.nodes[faces]).reshape(-1, size))
-                wanted.append((corner_values @ shares.T).ravel())
+                wanted.append(np.einsum("fi...,pi->fp...", corner_values, shares).reshape(-1, *corner_values.shape[2:]))
             lone = sorted(group.keys() - set(faces.ravel().tolist()))
             places.append(self.geometry.nodes[lone])
-            wanted.append(np.array([group[i] for i in lone], float))
+            wanted.append(np.array([group[i] for i in lone], float).reshape(-1, *np.shape(next(iter(group.values()), 0.0))))
         return np.concatenate(places), np.concatenate(wanted)
 
     def _begin(self, network):
@@ -729,11 +751,14 @@ class PoissonShape(PointsInside, Problem):
         change[..., self._torn] = 0
         return np.sqrt((change**2).mean(-1))
 
-    def _levels(self):
-        """The nodes, cells, given temperatures and fluxes on the cells between the points, then refined."""
+    def _levels(self, given=None):
+        """The nodes, cells, given temperatures and fluxes on the cells between the points, then refined.
+
+        given: other temperatures and fluxes, also several for each node or face.
+        """
         nodes, cells = self.geometry.nodes, self.geometry.cells
-        fixed, fluxes, held = dict(self._fixed), self._fluxes, self._group_faces
-        groups = [dict(group) for group in self._value_groups]
+        fixed, groups, fluxes = given or (self._fixed, self._value_groups, self._fluxes)
+        fixed, groups, held = dict(fixed), [dict(group) for group in groups], self._group_faces
         yield nodes, cells, fixed, fluxes
         limit = 60000 if self.geometry.dimensions == 2 else 150000
         for level in range(self._refinements):
@@ -754,8 +779,13 @@ class PoissonShape(PointsInside, Problem):
                 finer.append(mesh.refine_faces(faces, numbers) if len(faces) else faces)
             held = finer
             parts = 2 ** (self.geometry.dimensions - 1)
-            fluxes = [(mesh.refine_faces(faces, numbers), np.repeat(q, parts)) for faces, q in fluxes]
+            fluxes = [(mesh.refine_faces(faces, numbers), np.repeat(q, parts, axis=0)) for faces, q in fluxes]
             yield nodes, cells, fixed, fluxes
+
+
+def _constant(values):
+    values = _tensor(values)
+    return lambda *places: values
 
 
 def _tensor(array):

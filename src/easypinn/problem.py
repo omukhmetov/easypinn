@@ -62,6 +62,20 @@ class Problem:
         settings, extra = self._read_settings(quality, network_settings)
         if not quiet:
             print(self._announce(settings), flush=True)
+        self, function, histories = self._train(settings, extra, seed)
+        *places, reference = self._reference()
+        draft = self._result_type(self, function, 0.0)
+        error = max(self._miss(draft._evaluate(*places), reference), self._found_error)
+        result = self._result_type(self, function, error)
+        result.history = histories
+        if not quiet:
+            print(result.message())
+            for note in self._notes() + result.stops():
+                print(note)
+        return result
+
+    def _train(self, settings, extra, seed):
+        """The problem with what training has found put in, its answer as a function, and how the training went."""
         network = train(partial(self._make_residual, **extra), settings, seed, self._waviness, self._outputs,
                         unknowns=self._unknowns, begin=self._begin, rise=self._rise)
         self = self._settle(network)
@@ -69,16 +83,7 @@ class Problem:
         def function(*place):
             return self._answer(network, *place)
 
-        *places, reference = self._reference()
-        draft = self._result_type(self, function, 0.0)
-        error = max(self._miss(draft._evaluate(*places), reference), self._found_error)
-        result = self._result_type(self, function, error)
-        result.history = {self._networks[-1]: network.history}
-        if not quiet:
-            print(result.message())
-            for note in self._notes() + result.stops():
-                print(note)
-        return result
+        return self, function, {self._networks[-1]: network.history}
 
     def _miss(self, values, reference):
         """The error of the answer, a fraction."""

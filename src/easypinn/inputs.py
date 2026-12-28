@@ -48,8 +48,21 @@ def field(name, value, variables):
     """Return f(*tensors) -> tensor for a number, a string or a Python function.
 
     Strings are parsed, never executed, so text from an untrusted source is safe.
+    If time is one of the variables, "20; 600: 100; 1200: 20" or {0: 20, 600: 100, 1200: 20}
+    changes the value at these moments.
     """
     example = f"sin(pi*{variables[0]})"
+    parts = _schedule(name, value)
+    if parts:
+        if variables[-1] != "t":
+            fail("only_over_time", name=name, value=value)
+        starts, functions = [start for start, _ in parts], [field(name, part, variables) for _, part in parts]
+
+        def value(*tensors):
+            out = functions[0](*tensors)
+            for start, function in zip(starts[1:], functions[1:]):
+                out = torch.where(tensors[-1] >= start, function(*tensors), out)
+            return out
     if isinstance(value, str):
         compute = _parse(name, value, variables, example)
     elif callable(value):
@@ -71,6 +84,30 @@ def field(name, value, variables):
             fail("bad_function", name=name, reason=error, example=example)
 
     return partial(at_home, evaluate)
+
+
+def _schedule(name, value):
+    """[(from when, value)] if the value changes at given moments."""
+    if isinstance(value, dict):
+        parts = list(value.items())
+    elif isinstance(value, str) and (":" in value or ";" in value):
+        parts = [part.partition(":") for part in value.strip().strip(";").split(";")]
+        parts = [(start, part) if colon else (0, start) if not index else (None, "") for index, (start, colon, part) in enumerate(parts)]
+    else:
+        return None
+    try:
+        parts = [(float(start), part) for start, part in parts]
+        good = parts[0][0] == 0 and all(one[0] < other[0] < math.inf for one, other in zip(parts, parts[1:]))
+    except (TypeError, ValueError, IndexError):
+        good = False
+    if not good or any(isinstance(part, dict) or isinstance(part, str) and not part.strip() for _, part in parts):
+        fail("bad_schedule", name=name, value=value)
+    return parts
+
+
+def switches(name, value):
+    """The moments at which such a value changes at once."""
+    return [start for start, _ in _schedule(name, value) or ()][1:]
 
 
 def require_finite(name, tensor):

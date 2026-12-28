@@ -10,7 +10,7 @@ from pretend_card import pretend_card
 matplotlib.use("agg")
 
 from easypinn import EasyPinnError, Flux, PoissonShape, mesh
-from easypinn.heating import _distance, _soaks
+from easypinn.heating import _carries, _distance, _soaks
 
 
 def _write(file, rows, axes):
@@ -125,6 +125,51 @@ def test_pictures_and_files(square, tmp_path):
         result.at(0.5, 0.5, t=601)
 
 
+def test_the_classical_check_with_a_flow_and_with_changes(square):
+    # An even flow carries a warm front along; the formula is for a channel without an end.
+    problem = PoissonShape(square, {"left": 1, "right": Flux(0), "rest": Flux(0)}, conductivity=0.02, velocity=(1, 0), time=0.5, initial=0)
+    x, y, t, u = problem._reference()
+    exact = _carries(x, t, 0.02, 1.0)[0][0]
+    inside = x[0] < 0.7
+    assert np.sqrt(((u - exact)[2:, inside] ** 2).mean(1)).max() < 0.004 * u.std() + problem._reference_doubt * u.std() / 2
+    # The outline follows a formula that fits a known answer.
+    known = "exp(-32*t)*cos(4*x)*cos(4*y)"
+    problem = PoissonShape(square, {"left": known, "right": known, "rest": known}, time=0.1, initial="cos(4*x)*cos(4*y)")
+    x, y, t, u = problem._reference()
+    assert abs(u - np.exp(-32 * t) * np.cos(4 * x) * np.cos(4 * y)).max() < 0.02
+    # What is switched on later gives the same, later.
+    late = PoissonShape(square, {"left": "0; 0.1: 1", "right": 0, "rest": Flux(0)}, time=0.2, initial=0)
+    early = PoissonShape(square, {"left": 1, "right": 0, "rest": Flux(0)}, time=0.1, initial=0)
+    assert late._stages == [(0, 0.1), (0.1, 0.2)]
+    np.testing.assert_allclose(late._reference()[-1], np.vstack([0 * u, early._reference()[-1]]), atol=1e-6)
+
+
+def test_heat_carried_away_from_a_wall():
+    away, step = np.array([0.02, 0.3, 1.0]), 1e-6
+    for speed in (-2.0, 0.0, 1.5):
+        (_, by_distance, by_time), by_speed = _carries(away, 0.3, 0.05, np.full(3, speed))
+        for slope, change in ((by_distance, (step, 0, 0)), (by_time, (0, step, 0)), (by_speed, (0, 0, step))):
+            more, less = (_carries(away + sign * change[0], 0.3 + sign * change[1], 0.05, np.full(3, speed) + sign * change[2])[0][0] for sign in (1, -1))
+            np.testing.assert_allclose(slope, (more - less) / (2 * step), atol=1e-7)
+
+
+def test_a_front_carried_by_a_flow(square):
+    problem = PoissonShape(square, {"left": 1, "right": Flux(0), "rest": Flux(0)}, conductivity=0.02, velocity=("1.5*(1-(2*y-1)^2)", 0), time=0.5, initial=0)
+    result = problem.solve("fast", quiet=True, newton_steps=30)
+    assert result.error < 0.05
+    assert result.time_until(0.5, 0.5, 0.5) == pytest.approx(0.5 / 1.5, abs=0.05)
+
+
+def test_conditions_that_change_with_time(square, tmp_path):
+    result = PoissonShape(square, {"left": {0: 0, 0.1: 1}, "right": 0, "rest": Flux(0)}, time=0.2, initial=0).solve("fast", quiet=True)
+    assert result.error < 0.02 and list(result.history) == ["temperature@1", "temperature@2"]
+    assert abs(result.at(0.5, 0.5, t=0.1)) < 0.01 and result.at(0.01, 0.5, t=0.2) == pytest.approx(0.99, abs=0.02)
+    result.plot_convergence(tmp_path / "curves.png")
+    # Two sides whose temperatures move apart meet in the corners.
+    result = PoissonShape(square, {"left": "10*t", "right": 0, "rest": 0}, time=0.1, initial=0).solve("fast", quiet=True)
+    assert result.error < 0.02
+
+
 def test_the_result_tells_from_when_on_it_is_better(square):
     problem = PoissonShape(square, {"left": 0, "right": 0, "rest": 0}, time=100, initial=1)
     problem._errors = np.array([0.08, 0.06, 0.03, *[0.02] * 10])
@@ -136,7 +181,8 @@ def test_the_result_tells_from_when_on_it_is_better(square):
 
 
 @pytest.mark.parametrize("options, words", [
-    ({"time": 5}, "initial=20"), ({"initial": 5}, "time=600"), ({"time": 5, "initial": 1, "velocity": (1, 0)}, "without velocity"),
+    ({"time": 5}, "initial=20"), ({"initial": 5}, "time=600"), ({"source": "1; 5: 2"}, "changes with time"),
+    ({"time": 9, "initial": 1, "source": "1; 5: 2; 3: 1"}, "could not read"), ({"time": 9, "initial": 1, "source": "sin(99*t)"}, "too often"),
     ({"time": -1, "initial": 1}, "time"), ({"time": 5, "initial": "1/x"}, "initial"),
 ])
 def test_mistakes_are_explained(square, options, words):
@@ -157,6 +203,15 @@ def test_mistakes_in_settings_are_explained(square):
 def test_the_card_gives_the_answer_of_the_processor(square, monkeypatch, placing):
     problem = PoissonShape(square, {"left": 1, "right": Flux(2), "rest": 0}, time=0.1, initial="x*y")
     settings = {"quiet": True, "newton_steps": 4, "neurons": 8, "points": 200, "moments": 4} | placing
+    usual = problem.solve("fast", **settings)
+    with pretend_card(monkeypatch):
+        result = problem.solve("fast", device="gpu", **settings)
+    assert result.error == pytest.approx(usual.error, rel=1e-6)
+
+
+def test_the_card_with_a_flow_and_changes(square, monkeypatch):
+    problem = PoissonShape(square, {"left": "10*t", "right": Flux("1; 0.05: 0"), "rest": 0}, velocity=("y*(1-y)", 0), time=0.1, initial="x*y")
+    settings = {"quiet": True, "newton_steps": 3, "neurons": 8, "points": 100, "moments": 4}
     usual = problem.solve("fast", **settings)
     with pretend_card(monkeypatch):
         result = problem.solve("fast", device="gpu", **settings)

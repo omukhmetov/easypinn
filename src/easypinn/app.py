@@ -24,7 +24,7 @@ import torch
 
 from .flow import FlowShape, read_flow_conditions
 from .geometry import Geometry
-from .heating import MOMENTS
+from .heating import MOMENTS, busier
 from .history import write_histories
 from .messages import EasyPinnError, fail, set_language, text
 from .placing import Placing
@@ -59,8 +59,10 @@ SENSOR_EXAMPLE = (make_sensor_template, {"conductivity": "?", "source": "0"})
 HEATING_EXAMPLE = (lambda folder, quiet: make_template(folder, dimensions=2, quiet=quiet), {
     "conductivity": "50", "density": "7800", "heat_capacity": "480", "source": "0", "initial": "20", "time": "1", "time_unit": "h",
 })
+# The walls of a channel suddenly become hot.
+CARRIED_HEATING_EXAMPLE = (make_channel_template, EXAMPLES["carried"][1] | {"initial": "20", "time": "10", "time_unit": "min"})
 _UNITS = {"s": 1, "min": 60, "h": 3600}
-_TASKS = {**EXAMPLES, "heating": HEATING_EXAMPLE, "solid_flow": SOLID_FLOW_EXAMPLE, "convection": CONVECTION_EXAMPLE, "sensors": SENSOR_EXAMPLE}  # "sensors" is the task "solid" with measurements
+_TASKS = {**EXAMPLES, "heating": HEATING_EXAMPLE, "carried_heating": CARRIED_HEATING_EXAMPLE, "solid_flow": SOLID_FLOW_EXAMPLE, "convection": CONVECTION_EXAMPLE, "sensors": SENSOR_EXAMPLE}  # "sensors" is the task "solid" with measurements
 
 
 class _Stopped(Exception):
@@ -220,7 +222,7 @@ class Workshop:
         out |= self.load_conditions(out["shape"], task, "conditions.csv", (folder / "conditions.csv").read_bytes())
         if task == "sensors":
             out["measured"] = self.load_sensors(out["shape"], "sensors.csv", (folder / "sensors.csv").read_bytes())
-        return out | {"fields": fields, "rises": task == "convection", "timed": task == "heating"}
+        return out | {"fields": fields, "rises": task == "convection", "timed": task in ("heating", "carried_heating")}
 
     def example_file(self, task, name):
         folder = self._folder / secrets.token_hex(8)
@@ -253,7 +255,7 @@ class Workshop:
         if task == "carried":
             options |= {"density": amount("density"), "heat_capacity": amount("heat_capacity"),
                         "velocity": tuple(_formula(given.get(f"velocity_{axis}", "")) for axis in shape.axes)}
-        if task == "solid" and order.get("timed"):
+        if order.get("timed"):
             if given.get("time_unit") not in _UNITS:
                 fail("page_lost")
             options |= {"density": amount("density"), "heat_capacity": amount("heat_capacity"),
@@ -268,7 +270,7 @@ class Workshop:
         problem = self._problem(order)
         options = {"quality": order["quality"], "seed": int(_number("seed", order.get("seed") or "0"))}
         options |= _settings(order.get("settings", {})) | _placing(order.get("placing", {}))
-        networks = 1
+        networks = len(problem._networks) if problem.time_dependent else 1
         if order["task"] == "flow" and order.get("heat") and not order.get("rises"):
             options["heat"], networks = _settings(order.get("heat_settings", {})), 2
         with self._lock:
@@ -282,6 +284,8 @@ class Workshop:
                     fail("page_busy")
             self._job = _Job(problem, options, networks)
         out = {"job": self._job.id}
+        if problem.time_dependent:
+            out["networks"] = problem._networks
         if order["task"] == "flow":
             rises = getattr(problem, "rayleigh", None)
             out |= {"reynolds": problem.reynolds} if rises is None else {"rayleigh": rises}
@@ -325,8 +329,9 @@ class Workshop:
         shape, flow = self._shape(key), given.get("task") == "flow"
         solid = shape.dimensions == 3
         usual = (SOLID_FLOW_QUALITY if solid else FLOW_QUALITY) if flow else SOLID_HEAT_QUALITY if solid else HEAT_QUALITY
-        if given.get("timed") and solid:
-            usual = SOLID_HEATING_QUALITY
+        if given.get("timed") and not flow:
+            usual = SOLID_HEATING_QUALITY if solid else usual
+            usual = busier(usual) if given.get("task") == "carried" else usual
         if given.get("sensors"):
             usual = None  # a number is looked for with the common settings
         count = _settings({"points": given.get("count", "")})
@@ -493,6 +498,8 @@ def usual_settings():
             "solid_heat_quality": {name: asdict(settings) for name, settings in SOLID_HEAT_QUALITY.items()}, "outline_weight": weights,
             "heating_quality": {name: asdict(settings) for name, settings in HEAT_QUALITY.items()},
             "solid_heating_quality": {name: asdict(settings) for name, settings in SOLID_HEATING_QUALITY.items()}, "moments": MOMENTS,
+            "carried_heating_quality": {name: asdict(settings) for name, settings in busier(HEAT_QUALITY).items()},
+            "solid_carried_heating_quality": {name: asdict(settings) for name, settings in busier(SOLID_HEATING_QUALITY).items()},
             "sensor_weight": SENSOR_WEIGHT, "card": torch.cuda.get_device_name() if torch.cuda.is_available() else ""}
 
 

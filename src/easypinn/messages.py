@@ -50,8 +50,21 @@ _TEXTS = {
         "ru": "initial это начальная температура. Она нужна вместе с временем, например time=600.",
     },
     "time_alone": {
-        "en": "With time only the heating and cooling of a shape can be computed so far, without velocity and without sensors.",
-        "ru": "Во времени пока считается только нагрев и остывание детали, без velocity и без датчиков.",
+        "en": "An unknown number cannot be found from sensors over time yet: leave out sensors or time.",
+        "ru": "Искать неизвестное число по датчикам во времени пока нельзя: уберите sensors или time.",
+    },
+    "stage_in_time": {"en": "stage {number}", "ru": "этап {number}"},
+    "many_stages": {
+        "en": "The values on the outline or the source change too often: that would take {count} networks one after another, at most {most} are possible. Compute a shorter time.",
+        "ru": "Значения на границе или источник меняются слишком часто: понадобилось бы {count} нейросетей подряд, а можно не больше {most}. Посчитайте более короткое время.",
+    },
+    "only_over_time": {
+        "en": "{name}: the value {value} changes with time. That needs time and a temperature at the start.",
+        "ru": "{name}: значение {value} меняется со временем. Для этого нужен расчёт во времени и начальная температура.",
+    },
+    "bad_schedule": {
+        "en": '{name}: could not read {value}. A value that changes at given moments looks like "20; 600: 100; 1200: 20": at first 20, from 600 seconds on 100, from 1200 on 20 again.',
+        "ru": '{name}: не получилось прочитать {value}. Значение, которое меняется в заданные моменты, пишется так: "20; 600: 100; 1200: 20". Сначала 20, с 600 секунд 100, с 1200 снова 20.',
     },
     "few_points": {
         "en": "{moments} moments share the points, so set points to at least {least}.",
