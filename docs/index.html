@@ -12,7 +12,7 @@
 <meta property="og:image" content="https://omukhmetov.github.io/easypinn/assets/cover.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=5c939e9c">
 </head>
 <body>
 
@@ -24,7 +24,7 @@
     <h1><span class="spoken">easypinn: </span>Heat and flow in your own shape, with no equations to write</h1>
     <div><p>Describe a part in two CSV files. A neural network learns to obey the physics inside it, and a finite element solution checks the answer.</p>
     <p class="go"><a class="button" href="#install">Try it</a><a class="button quiet" href="https://github.com/omukhmetov/easypinn">See the code</a></p>
-    <p class="version"><b>Version 0.16.0</b> New: <a href="#heating">heating and cooling over time</a></p></div>
+    <p class="version"><b>Version 0.17.0</b> New: <a href="#heating">heat over time in a stream too</a></p></div>
   </div>
   <div class="word"><canvas id="word" role="img" aria-label="The word easypinn cut out of a plate. The plate is hot at the letters and cold at its outer edge, and streaks show the heat moving outward."></canvas><div class="tip" id="wordtip" hidden></div></div>
 </header>
@@ -83,14 +83,15 @@
 </div></section>
 
 <section id="heating"><div class="wrap">
-  <div class="head"><h2>Watch a part heat up</h2>
-  <p>Give a start temperature and a duration, and easypinn finds the temperature at every moment in between. This steel plate starts at 20 °C, and its hole is suddenly hot. Choose any place on the plate to see how it warms over the hour.</p></div>
+  <div class="head"><h2>Watch it heat up</h2>
+  <p>Give a start temperature and a duration, and easypinn finds the temperature at every moment in between, in a solid or in a stream of known speed. What happens on the outline may change with time too. Choose any place in the picture to see how it warms.</p></div>
+  <div class="pick" role="radiogroup" aria-label="Example"><label><input type="radio" name="heating" value="plate" checked><span>Plate with a hot hole</span></label><label><input type="radio" name="heating" value="heater"><span>Heater switched off after 20 minutes</span></label><label><input type="radio" name="heating" value="channel"><span>Cool stream between hot walls</span></label></div>
   <div class="heating">
-    <div><canvas id="heatplate" tabindex="0" role="img" aria-label="Temperature of a steel plate with a hot hole. The arrow keys move the chosen place."></canvas>
-      <div class="hour"><button type="button" class="button" id="heatplay">Play the hour</button><input type="range" id="heattime" min="0" max="60" step="0.25" value="30" aria-label="Moment, minutes"></div></div>
-    <div><p class="now" id="heatnow"></p><p id="heatwhen"></p><canvas id="heatgraph" role="img" aria-label="Temperature at the chosen place over the hour"></canvas></div>
+    <div><canvas id="heatplate" tabindex="0" role="img" aria-label="Temperature of a steel plate with a hot hole"></canvas>
+      <div class="hour"><button type="button" class="button" id="heatplay">Play the hour</button><input type="range" id="heattime" min="0" max="100" step="0.25" value="50" aria-label="Moment"></div></div>
+    <div><p class="now" id="heatnow"></p><p id="heatwhen"></p><canvas id="heatgraph" role="img" aria-label="Temperature at the chosen place over time"></canvas></div>
   </div>
-  <p class="small"><span id="heaterror"></span> The plate is 2 m by 1 m. Its left and right edges stay at 20 °C, and no heat leaves through the other two. The whole calculation took about a minute on a processor.</p>
+  <p class="small" id="heaterror"></p>
 </div></section>
 
 <section id="use" class="tint"><div class="wrap">
@@ -114,7 +115,7 @@ problem = PoissonShape(
     conductivity=50)
 result = problem.solve()</pre></li>
   </ol>
-  <figure><img src="assets/app.png" width="1440" height="900" loading="lazy" alt="The easypinn page: the steps of the problem on the left, the computed speed and temperature around a hot pipe on the right, with the error of the result below"><figcaption>The page needs no code. It works in the browser, but everything is computed on your own machine and no file leaves it.</figcaption></figure>
+  <figure><img src="assets/app.png?v=cb415bad" width="1440" height="900" loading="lazy" alt="The easypinn page: the steps of the problem on the left, the computed speed and temperature around a hot pipe on the right, with the error of the result below"><figcaption>The page needs no code. It works in the browser, but everything is computed on your own machine and no file leaves it.</figcaption></figure>
 </div></section>
 
 <section id="accuracy" class="wrap">
@@ -124,7 +125,7 @@ result = problem.solve()</pre></li>
   </div>
   <p class="keys"><span class="v">velocity</span><span class="p">pressure</span><span class="t">temperature</span></p>
   <div class="charts" id="charts"></div>
-  <p class="small">Error on a logarithmic scale, as a share of the size of the velocity or of the variation of the pressure and temperature. Re is the Reynolds number, Ra the Rayleigh number. For the ball at Re 113 the pressure of the finite element solution may itself be off by about 3%. Measured with version 0.13; the velocities and pressures in flat flows are from version 0.10, and the way they are computed has not changed since. Rising warm fluid was measured with 0.15. Heating over time was measured with 0.16 and shows the worst of 13 moments: the 3D block is that far off only in its first minutes, because its points lie 8 cm apart, and 1.7% off at the end. One case is off this scale: a slow stream over a hot floor that ends in cool air, 18% in velocity, 102% in pressure and 24% in temperature.</p>
+  <p class="small">Error on a logarithmic scale, as a share of the size of the velocity or of the variation of the pressure and temperature. Re is the Reynolds number, Ra the Rayleigh number. For the ball at Re 113 the pressure of the finite element solution may itself be off by about 3%. Measured with version 0.13; the velocities and pressures in flat flows are from version 0.10, and the way they are computed has not changed since. Rising warm fluid was measured with 0.15. Heating over time was measured with 0.17 and shows the worst of 13 moments: the 3D block is that far off only at the start, because its points lie 8 cm apart, and 1.6% off at the end. One case is off this scale: a slow stream over a hot floor that ends in cool air, 18% in velocity, 102% in pressure and 24% in temperature.</p>
 </section>
 
 <section id="time"><div class="wrap">
@@ -155,7 +156,7 @@ result = problem.solve()</pre></li>
   <dl class="laws">
     <div><dt>Heat in a solid</dt><dd><math display="block" aria-label="k times the Laplacian of T, plus q, equals zero"><mi>k</mi><msup><mi mathvariant="normal">∇</mi><mn>2</mn></msup><mi>T</mi><mo>+</mo><mi>q</mi><mo>=</mo><mn>0</mn></math></dd><dd>What flows in and what is released inside flows out again.</dd></div>
     <div><dt>A solid that heats up</dt><dd><math display="block" aria-label="rho c, times the change of T over time, equals k times the Laplacian of T, plus q"><mi>ρ</mi><mi>c</mi><mfrac><mrow><mo form="prefix">∂</mo><mi>T</mi></mrow><mrow><mo form="prefix">∂</mo><mi>t</mi></mrow></mfrac><mo>=</mo><mi>k</mi><msup><mi mathvariant="normal">∇</mi><mn>2</mn></msup><mi>T</mi><mo>+</mo><mi>q</mi></math></dd><dd>Heat that does not flow out again warms the part.</dd></div>
-    <div><dt>Heat in a fluid</dt><dd><math display="block" aria-label="rho c, times u dot gradient of T, equals k times the Laplacian of T"><mi>ρ</mi><mi>c</mi><mo>(</mo><mi mathvariant="bold-italic" class="v">u</mi><mo>·</mo><mi mathvariant="normal">∇</mi><mo>)</mo><mi>T</mi><mo>=</mo><mi>k</mi><msup><mi mathvariant="normal">∇</mi><mn>2</mn></msup><mi>T</mi></math></dd><dd>The flow carries heat along while it spreads.</dd></div>
+    <div><dt>Heat in a fluid</dt><dd><math display="block" aria-label="rho c, times the change of T over time plus u dot gradient of T, equals k times the Laplacian of T"><mi>ρ</mi><mi>c</mi><mrow><mo>(</mo><mfrac><mrow><mo form="prefix">∂</mo><mi>T</mi></mrow><mrow><mo form="prefix">∂</mo><mi>t</mi></mrow></mfrac><mo>+</mo><mi mathvariant="bold-italic" class="v">u</mi><mo>·</mo><mi mathvariant="normal">∇</mi><mi>T</mi><mo>)</mo></mrow><mo>=</mo><mi>k</mi><msup><mi mathvariant="normal">∇</mi><mn>2</mn></msup><mi>T</mi></math></dd><dd>The flow carries heat along while it spreads. In the steady state the change over time is zero.</dd></div>
     <div><dt>The flow itself</dt><dd><math display="block" aria-label="rho, times u dot gradient, of u, equals minus the gradient of p plus mu times the Laplacian of u"><mi>ρ</mi><mo>(</mo><mi mathvariant="bold-italic" class="v">u</mi><mo>·</mo><mi mathvariant="normal">∇</mi><mo>)</mo><mi mathvariant="bold-italic" class="v">u</mi><mo>=</mo><mo form="prefix" lspace="0" rspace="0">−</mo><mi mathvariant="normal">∇</mi><mi>p</mi><mo>+</mo><mi>μ</mi><msup><mi mathvariant="normal">∇</mi><mn>2</mn></msup><mi mathvariant="bold-italic" class="v">u</mi></math><math display="block" aria-label="the divergence of u equals zero"><mi mathvariant="normal">∇</mi><mo>·</mo><mi mathvariant="bold-italic" class="v">u</mi><mo>=</mo><mn>0</mn></math></dd><dd>Forces are in balance, and fluid does not appear or vanish.</dd></div>
     <div><dt>Warm fluid that rises</dt><dd><math display="block" aria-label="rho, times u dot gradient, of u, equals minus the gradient of p plus mu times the Laplacian of u"><mi>ρ</mi><mo>(</mo><mi mathvariant="bold-italic" class="v">u</mi><mo>·</mo><mi mathvariant="normal">∇</mi><mo>)</mo><mi mathvariant="bold-italic" class="v">u</mi><mo>=</mo><mo form="prefix" lspace="0" rspace="0">−</mo><mi mathvariant="normal">∇</mi><mi>p</mi><mo>+</mo><mi>μ</mi><msup><mi mathvariant="normal">∇</mi><mn>2</mn></msup><mi mathvariant="bold-italic" class="v">u</mi></math><math display="block" aria-label="minus rho beta, times T minus T zero, times g"><mo form="prefix">−</mo><mi>ρ</mi><mi>β</mi><mo>(</mo><mi>T</mi><mo>−</mo><msub><mi>T</mi><mn>0</mn></msub><mo>)</mo><mi mathvariant="bold-italic" class="v">g</mi></math></dd><dd>The same balance with the lift of warm fluid.</dd></div>
   </dl>
@@ -178,7 +179,7 @@ result = problem.solve()</pre></li>
     <div><h3>A judge that is not a network</h3><p>The same shape is solved with finite elements on a refined mesh, written for this library. At sharp edges, where even that solution cannot give the pressure, the places are left out and the report says so.</p></div>
   </div>
   <div class="limits"><h3>What it does not do</h3>
-  <ul><li>A strong heat flux on a small spot of a thin part is still a few percent off.</li><li>It is not instant. Every new problem is trained from zero: the hot ball took <span id="minutes"></span> minutes on four processor cores.</li><li>Only solids can change over time. Flows are steady: swinging wakes and turbulence are not computed.</li><li>In heating over time, what happens on the outline starts suddenly and then stays the same. The first moments need close points near the outline.</li><li>Warm fluid rises only in flat shapes so far. Above a Rayleigh number of about a million expect larger errors: that is a box of a few centimetres, not a room.</li><li>Where cool air flows strongly back in through an opening, the velocity was 18% off, and the check said so.</li><li>In 3D, the pressure in a box with a moving lid and in faster flows is still more than 5% off.</li></ul></div>
+  <ul><li>A strong heat flux on a small spot of a thin part is still a few percent off.</li><li>It is not instant. Every new problem is trained from zero: the hot ball took <span id="minutes"></span> minutes on four processor cores.</li><li>Over time it computes solids and heat in a stream of known, constant speed. The flow itself, rising warm fluid and the search for an unknown from sensors are steady only: swinging wakes and turbulence are not computed.</li><li>The first moments of a sudden change need close points near the outline.</li><li>Warm fluid rises only in flat shapes so far. Above a Rayleigh number of about a million expect larger errors: that is a box of a few centimetres, not a room.</li><li>Where cool air flows strongly back in through an opening, the velocity was 18% off, and the check said so.</li><li>In 3D, the pressure in a box with a moving lid and in faster flows is still more than 5% off.</li></ul></div>
 </section>
 </main>
 
@@ -189,17 +190,17 @@ result = problem.solve()</pre></li>
   <div><pre id="commands">git clone https://github.com/omukhmetov/easypinn.git
 cd easypinn
 python3 start.py</pre><button type="button" id="copy">Copy commands</button></div>
-  <p class="end">easypinn 0.16.0. Designed and built by Olzhas Mukhmetov. Open source under the MIT license.</p>
+  <p class="end">easypinn 0.17.0. Designed and built by Olzhas Mukhmetov. Open source under the MIT license.</p>
 </div></footer>
 
-<script src="view.js"></script>
-<script src="data/word.js"></script>
-<script src="word.js"></script>
-<script src="data/box.js"></script>
-<script src="warm.js"></script>
-<script src="data/heat.js"></script>
-<script src="heat.js"></script>
-<script src="data/ball.js"></script>
-<script src="page.js"></script>
+<script src="view.js?v=9b9f65c6"></script>
+<script src="data/word.js?v=1214a8f6"></script>
+<script src="word.js?v=ff3b2f55"></script>
+<script src="data/box.js?v=534f6e29"></script>
+<script src="warm.js?v=98932660"></script>
+<script src="data/heat.js?v=8c9b9938"></script>
+<script src="heat.js?v=895a00c5"></script>
+<script src="data/ball.js?v=9570c604"></script>
+<script src="page.js?v=af55dcb0"></script>
 </body>
 </html>
