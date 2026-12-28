@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>easypinn</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="A Python library that computes heat and fluid flow in your own shape with a neural network, and checks its own answer against a finite element solution.">
+<meta property="og:title" content="easypinn: heat and flow in your own shape">
+<meta property="og:description" content="Describe a part in two CSV files. A neural network learns the physics, and a finite element solution checks the answer.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://omukhmetov.github.io/easypinn/">
+<meta property="og:image" content="https://omukhmetov.github.io/easypinn/assets/cover.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="hero" id="top">
+  <nav aria-label="Main">
+    <a href="#check">Results</a><a href="#use">How to use it</a><a href="#accuracy">Accuracy</a><a href="#inside">What is inside</a><a href="https://github.com/omukhmetov/easypinn">GitHub</a>
+  </nav>
+  <div class="claim">
+    <h1><span class="spoken">easypinn: </span>Heat and flow in your own shape, with no equations to write</h1>
+    <div><p>Describe a part in two CSV files. A neural network learns to obey the physics inside it, and a finite element solution checks the answer.</p>
+    <p class="go"><a class="button" href="#install">Try it</a><a class="button quiet" href="https://github.com/omukhmetov/easypinn">See the code</a></p></div>
+  </div>
+  <div class="word"><canvas id="word" role="img" aria-label="The word easypinn cut out of a plate. The plate is hot at the letters and cold at its outer edge, and streaks show the heat moving outward."></canvas><div class="tip" id="wordtip" hidden></div></div>
+</header>
+<div class="truth"><p><b>This picture is a result.</b> The letters went into easypinn as a file of <span id="count"></span> points. They are holes in a plate, held at 80 °C, and the outer edge is kept at 20 °C. The colour is the temperature, and the streaks follow the heat. <span id="worderror"></span></p>
+  <button type="button" id="swap" aria-pressed="false">Show the points</button></div>
+
+<main>
+<section id="check"><div class="wrap">
+  <div class="head">
+    <h2>Cut it open and check it</h2>
+    <p>Two problems solved by easypinn, stored exactly as they came out. Move the cut, then point at it to compare the network with the finite element solution at that place.</p>
+  </div>
+  <div class="lab">
+    <div class="stage">
+      <canvas id="cutview" aria-label="3D picture of the result with a movable cut. Use the arrow keys to turn it."></canvas>
+      <p id="wait" role="status">Loading the result</p>
+      <div id="tip" class="tip" hidden></div>
+      <div class="scale"><canvas id="ramp" width="256" height="1" aria-hidden="true"></canvas><div><span id="low"></span><span id="unit"></span><span id="high"></span></div></div>
+    </div>
+    <form class="panel" onsubmit="return false">
+      <fieldset><legend>Problem</legend><div class="pick" id="problem">
+        <label><input type="radio" name="problem" value="ball" checked><span>Hot ball in a flow</span></label>
+        <label><input type="radio" name="problem" value="block"><span>Block with two channels</span></label></div></fieldset>
+      <fieldset><legend>Quantity</legend><div class="pick" id="what"></div></fieldset>
+      <fieldset><legend>Show</legend><div class="pick" id="mode">
+        <label><input type="radio" name="mode" value="0" checked><span>Network</span></label>
+        <label><input type="radio" name="mode" value="1"><span>Finite elements</span></label>
+        <label><input type="radio" name="mode" value="2"><span>Difference</span></label></div></fieldset>
+      <fieldset><legend>Cut</legend>
+        <div class="pick" id="axis">
+          <label><input type="radio" name="axis" value="0"><span>across</span></label>
+          <label><input type="radio" name="axis" value="1" checked><span>along</span></label>
+          <label><input type="radio" name="axis" value="2"><span>flat</span></label>
+          <label id="lines"><input type="radio" name="axis" value="3"><span>none, show flow lines</span></label></div>
+        <input type="range" id="cut" min="1" max="99" value="50" aria-label="Position of the cut"></fieldset>
+      <p id="verdict"></p>
+    </form>
+  </div>
+  <p id="about" class="small"></p>
+</div></section>
+
+<section id="use" class="tint"><div class="wrap">
+  <h2>From a file to an answer</h2>
+  <ol class="steps">
+    <li><canvas data-step="0" role="img" aria-label="The letter y as a cloud of points"></canvas><h3>Give the shape as points</h3><p>Points on an outline carry the name of their group, points inside carry none. easypinn recognises the shape, flat or 3D.</p>
+<pre><b>points.csv</b>
+x,y,group
+<span id="rows"></span>
+…</pre></li>
+    <li><canvas data-step="1" role="img" aria-label="The outline of the letter y, marked with the conditions on it"></canvas><h3>Say what happens on each outline</h3><p>A number or a formula for each group: temperature, heat flux, inflow, wall or outlet.</p>
+<pre><b>conditions.csv</b>
+group,type,value
+letters,temperature,80
+edge,temperature,20</pre></li>
+    <li><canvas data-step="2" role="img" aria-label="The temperature around the letter y"></canvas><h3>Calculate</h3><p>Press the button on the page that runs on your computer, or write a few lines of Python.</p>
+<pre><b>Python</b>
+from easypinn import PoissonShape
+problem = PoissonShape(
+    "points.csv", "conditions.csv",
+    conductivity=50)
+result = problem.solve()</pre></li>
+  </ol>
+  <figure><img src="assets/app.png" width="1440" height="900" loading="lazy" alt="The easypinn page: the steps of the problem on the left, the computed speed and temperature around a hot pipe on the right, with the error of the result below"><figcaption>The page needs no code. It works in the browser, but everything is computed on your own machine and no file leaves it.</figcaption></figure>
+</div></section>
+
+<section id="accuracy" class="wrap">
+  <div class="head">
+    <h2>Where it is accurate, and where it is not yet</h2>
+    <p>Every answer is compared with a finite element solution before you see it. Up to 1% easypinn calls it good, up to 5% approximate, and beyond that it warns you. These are the flow problems it was tried on, each run once in normal mode.</p>
+  </div>
+  <p class="keys"><span class="v">velocity</span><span class="p">pressure</span><span class="t">temperature</span></p>
+  <div class="charts" id="charts"></div>
+  <p class="small">Error on a logarithmic scale, as a share of the size of the velocity or of the variation of the pressure and temperature. Re is the Reynolds number. For the ball at Re 113 the finite element solution may itself be off by about 4%. Flat problems were measured with version 0.10 and 3D problems with 0.11.</p>
+</section>
+
+<section id="unknown" class="deep"><div class="wrap two bleed">
+  <div>
+    <h2>Finding a material from twelve thermometers</h2>
+    <p>If finite elements can check the answer, why train a network? For a fully known problem the classical solver is enough. The network becomes useful when something is missing.</p>
+    <p>Here the conductivity of the plate is left as a question mark. It is learned together with the temperature, from twelve sensor readings. The readings were simulated for a conductivity of 50 with random errors of about half a degree.</p>
+    <dl><div><dt>Found by the network</dt><dd id="found"></dd></div><div><dt>True value</dt><dd>50</dd></div><div><dt>Classical search, for comparison</dt><dd id="classical"></dd></div></dl>
+    <p class="small">Thermal conductivity in W/(m·K). The scatter of the sensors alone allows about ±<span id="margin"></span>. A heat flux can be found the same way.</p>
+  </div>
+  <figure><canvas id="plate" aria-label="Temperature of a plate with a hole and the places of the twelve sensors with their readings"></canvas><figcaption>The temperature the network settled on, in °C, and what each sensor read. Heat enters through the hole.</figcaption></figure>
+</div></section>
+
+<section id="equations"><div class="wrap">
+  <div class="head"><h2>The equations it solves</h2>
+  <p>These are textbook laws of conservation. The network is trained until they hold inside the shape and the conditions hold on its outline.</p></div>
+  <dl class="laws">
+    <div><dt>Heat in a solid</dt><dd><math display="block" aria-label="k times the Laplacian of T, plus q, equals zero"><mi>k</mi><msup><mi mathvariant="normal">∇</mi><mn>2</mn></msup><mi>T</mi><mo>+</mo><mi>q</mi><mo>=</mo><mn>0</mn></math></dd><dd>What flows in and what is released inside flows out again.</dd></div>
+    <div><dt>Heat in a fluid</dt><dd><math display="block" aria-label="rho c, times u dot gradient of T, equals k times the Laplacian of T"><mi>ρ</mi><mi>c</mi><mo>(</mo><mi mathvariant="bold-italic" class="v">u</mi><mo>·</mo><mi mathvariant="normal">∇</mi><mo>)</mo><mi>T</mi><mo>=</mo><mi>k</mi><msup><mi mathvariant="normal">∇</mi><mn>2</mn></msup><mi>T</mi></math></dd><dd>The flow carries heat along while it spreads.</dd></div>
+    <div><dt>The flow itself</dt><dd><math display="block" aria-label="rho, times u dot gradient, of u, equals minus the gradient of p plus mu times the Laplacian of u"><mi>ρ</mi><mo>(</mo><mi mathvariant="bold-italic" class="v">u</mi><mo>·</mo><mi mathvariant="normal">∇</mi><mo>)</mo><mi mathvariant="bold-italic" class="v">u</mi><mo>=</mo><mo form="prefix" lspace="0" rspace="0">−</mo><mi mathvariant="normal">∇</mi><mi>p</mi><mo>+</mo><mi>μ</mi><msup><mi mathvariant="normal">∇</mi><mn>2</mn></msup><mi mathvariant="bold-italic" class="v">u</mi></math><math display="block" aria-label="the divergence of u equals zero"><mi mathvariant="normal">∇</mi><mo>·</mo><mi mathvariant="bold-italic" class="v">u</mi><mo>=</mo><mn>0</mn></math></dd><dd>Forces are in balance, and fluid does not appear or vanish.</dd></div>
+  </dl>
+  <p class="small">T is temperature, <b>u</b> velocity, p pressure, k thermal conductivity, q heat released per volume, ρ density, c heat capacity and μ viscosity. The state is steady, the fluid is incompressible, and k, ρ, c and μ are constant. When the conductivity is unknown, k is learned together with T from the sensor readings.</p>
+  <ul class="sources">
+    <li>Heat: T. L. Bergman, A. S. Lavine, F. P. Incropera, D. P. DeWitt, <cite>Fundamentals of Heat and Mass Transfer</cite>, 8th edition, Wiley, chapters 2 and 6.</li>
+    <li>Flow: L. D. Landau, E. M. Lifshitz, <cite>Fluid Mechanics</cite>, 2nd edition, 1987, §15 and §50.</li>
+    <li>Method: M. Raissi, P. Perdikaris, G. E. Karniadakis, <a href="https://doi.org/10.1016/j.jcp.2018.10.045">Physics-informed neural networks</a>, <cite>Journal of Computational Physics</cite> 378, 2019, pages 686–707.</li>
+  </ul>
+</div></section>
+
+<section id="inside" class="wrap">
+  <div class="head"><h2>What is inside</h2>
+  <p>Physics-informed networks, point clouds and inverse problems all existed before, for example in <a href="https://github.com/lululxvi/deepxde">DeepXDE</a>. easypinn makes them usable by someone who does not write equations. Getting there took more than a simple interface.</p></div>
+  <div class="facts">
+    <div><h3>Fluid cannot appear or vanish</h3><p>The network does not give the velocity itself. It gives a stream function in 2D and a vector potential in 3D, so the fluid inside is conserved whatever the weights are.</p></div>
+    <div><h3>Forces are balanced in small cells</h3><p>At a sharp edge the equations grow without limit, and a network trained on single points fails there. easypinn balances what enters and leaves each small cell.</p></div>
+    <div><h3>Newton steps in place of thousands of small ones</h3><p>Flow networks are trained with the Levenberg–Marquardt method on all weights. The hot ball took 60 steps for the flow and 35 for the heat.</p></div>
+    <div><h3>A judge that is not a network</h3><p>The same shape is solved with finite elements on a refined mesh, written for this library. At sharp edges, where even that solution cannot give the pressure, the places are left out and the report says so.</p></div>
+  </div>
+  <div class="limits"><h3>What it does not do</h3>
+  <ul><li>Solids with many small details are not there yet. The word at the top was trained with a larger network and in Newton steps, which version 0.12 uses for heat in a flow. With the usual settings for solids the same word comes out 76% off, and the check says so.</li><li>It is not instant. Every new problem is trained from zero: the hot ball took <span id="minutes"></span> minutes on four processor cores.</li><li>Flows are steady. Swinging wakes and turbulence are not computed.</li><li>Heat does not yet drive the flow, so warm fluid does not rise.</li><li>In 3D, a moving lid against a wall and faster flows with heat still miss by more than 5%.</li></ul></div>
+</section>
+</main>
+
+<footer id="install"><div class="wrap two">
+  <div><h2>Try it on your own shape</h2>
+  <p>You need Python 3.10 or newer. The first start installs everything into its own folder and opens the page.</p>
+  <p class="go"><a class="button" href="https://github.com/omukhmetov/easypinn">Open on GitHub</a></p></div>
+  <div><pre id="commands">git clone https://github.com/omukhmetov/easypinn.git
+cd easypinn
+python3 start.py</pre><button type="button" id="copy">Copy commands</button></div>
+  <p class="end">Designed and built by Olzhas Mukhmetov. Open source under the MIT license.</p>
+</div></footer>
+
+<script src="view.js"></script>
+<script src="data/word.js"></script>
+<script src="word.js"></script>
+<script src="data/ball.js"></script>
+<script src="page.js"></script>
+</body>
+</html>

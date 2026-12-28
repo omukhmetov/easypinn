@@ -1,0 +1,94 @@
+"use strict";
+const $ = id => document.getElementById(id), still = matchMedia("(prefers-reduced-motion: reduce)");
+
+// Measured errors in percent (velocity, pressure, temperature), from the README of the library.
+const TRIED = {
+  "3D shapes": [["Round pipe", 13, .3, .6], ["Square channel", 12, .3, 1.0], ["Bend", 32, 1.3, 1.3], ["Hot ball in a channel", 11, 1.4, 1.9, 1.3], ["Step", 29, 1.8, 2.2], ["Cube on the floor", 19, 2.7, 4.5], ["Cube in the middle", 11, 3.2, 2.7], ["Hot ball, faster", 113, 3.6, 6.5, 8.5], ["Box with a moving lid", 10, 6.4, 9.8]],
+  "Flat shapes": [["Moving wall", 40, 0, .1, 0], ["Nozzle", 39, .2, .2, .6], ["Two cylinders", 51, .3, .6, .6], ["Two streams mixing", 39, .5, .6, .3], ["Outline only, no inner points", 53, .6, 1.4, 1.7], ["Box with a moving lid", 50, 1.5, 1.0, 1.2], ["Tee with two outlets", 40, .4, 1.5, 1.4], ["Bend", 76, .8, 1.7, 1.8], ["Bank of tubes", 45, 1.3, 1.3, 1.8], ["Square bar", 54, 1.2, 2.2, 1.9], ["Gap in a partition", 20, 2.2, 1.8, 1.9], ["Air past a bar", 249, .8, 2.3, 1.9], ["Step", 112, .3, 1.2, 2.4], ["Tilted thin plate", 55, .8, 2.7, 1.6], ["Thin wing, faster", 112, .5, 4.0], ["Water past a hot pipe", 105, .3, .6, 4.5], ["Thin wing", 22, .3, 4.8]],
+};
+{
+  const at = v => (Math.log10(Math.max(v, .1)) + 1) * 50, names = ["velocity", "pressure", "temperature"];
+  $("charts").innerHTML = Object.entries(TRIED).map(([title, rows]) => `<div><h3>${title}</h3>${rows.map(([name, re, ...e]) =>
+    `<div class="row"><span>${name} <small>Re ${re}</small></span><div class="track" role="img" aria-label="${e.map((v, i) => `${names[i]} ${v}%`).join(", ")}" title="${e.map((v, i) => `${names[i]} ${v || "under 0.1"}%`).join(", ")}">${e.map((v, i) => `<i class="dot ${"vpt"[i]}" style="left:${at(v)}%"></i>`).join("")}</div></div>`).join("")}
+    <div class="row"><span></span><div class="ticks">${[["0.1%", 0], ["1%", 50], ["5%", 84.95], ["10%", 100, "last"]].map(([t, x, k]) => `<span class="${k || ""}" style="left:${x}%">${t}</span>`).join("")}</div></div></div>`).join("");
+}
+
+$("copy").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText($("commands").textContent); $("copy").textContent = "Copied"; }
+  catch (_) { getSelection().selectAllChildren($("commands")); $("copy").textContent = "Selected, press Ctrl+C"; }
+  setTimeout(() => $("copy").textContent = "Copy commands", 2000);
+});
+
+const DATA = window.EASYPINN;
+$("minutes").textContent = (DATA.ball.seconds / 60).toFixed(1);
+
+// ---- the plate with sensors
+{
+  const s = DATA.sensors, c = $("plate"); $("found").textContent = s.found.toFixed(1); $("classical").textContent = s.classical.toFixed(1); $("margin").textContent = s.margin.toFixed(1);
+  const [nx, ny] = s.voxels, small = document.createElement("canvas"); small.width = nx; small.height = ny;
+  const colors = ramp(VIRIDIS), raw = atob(s.values), img = new ImageData(nx, ny);
+  for (let i = 0; i < nx * ny; i++) { const k = raw.charCodeAt(i) * 4, o = ((ny - 1 - Math.floor(i / nx)) * nx + i % nx) * 4; for (let j = 0; j < 4; j++) img.data[o + j] = colors[k + j]; }
+  small.getContext("2d").putImageData(img, 0, 0);
+  const draw = () => {
+    const w = c.clientWidth, h = w / 2, d = Math.min(2, devicePixelRatio || 1), x = c.getContext("2d"), k = w / 2, font = Math.max(13, Math.min(17, w / 36)); if (!w) return;
+    c.width = w * d; c.height = c.clientHeight * d; x.scale(d, d); x.imageSmoothingQuality = "high";
+    x.save(); x.beginPath(); x.roundRect(0, 0, w, h, 6); x.moveTo(.8 * k + .22 * k, h / 2); x.arc(.8 * k, .5 * k, .22 * k, 0, 7); x.clip("evenodd"); x.drawImage(small, 0, 0, w, h); x.restore();
+    x.font = `600 ${font}px Barlow, sans-serif`; x.textBaseline = "middle";
+    for (const [a, b, t] of s.sensors) {
+      const px = a * k, py = h - b * k; x.beginPath(); x.arc(px, py, 5, 0, 7); x.fillStyle = "#fff"; x.fill(); x.lineWidth = 2; x.strokeStyle = "#21122e"; x.stroke();
+      const left = px > w - 60; x.textAlign = left ? "right" : "left"; x.lineWidth = 3.5; x.lineJoin = "round"; x.strokeStyle = "#21122ecc"; const tx = px + (left ? -10 : 10); x.strokeText(t.toFixed(1), tx, py); x.fillStyle = "#fff"; x.fillText(t.toFixed(1), tx, py);
+    }
+    x.textAlign = "center"; x.fillStyle = "#fff"; x.fillText("heat in", .8 * k, h / 2);
+  };
+  new ResizeObserver(draw).observe(c); document.fonts?.ready.then(draw);
+}
+
+// ---- the 3D pictures
+(async () => {
+  let lab;
+  try {
+    lab = new View($("cutview"), { turn: -64, tilt: 26, shift: [0, .05] });
+  } catch (_) {
+    $("wait").textContent = "Your browser cannot show 3D pictures (WebGL 2 is needed)."; return;
+  }
+  // The pulses along the flow lines run only while they are shown and on the screen.
+  let seen = false, last = 0, waiting = false;
+  const tick = t => { waiting = false; if (!seen || !lab.look.whole || still.matches || document.hidden) { last = 0; return; } if (last) lab.clock += Math.min(.05, (t - last) / 1000) * .55; last = t; lab.draw(); go(); };
+  const go = () => { if (!waiting) { waiting = true; requestAnimationFrame(tick); } };
+  new IntersectionObserver(([e]) => { seen = e.isIntersecting; if (seen) go(); }).observe($("cutview")); document.addEventListener("visibilitychange", go);
+
+  const show = (v, f) => (Math.abs(v) < f.step / 2 ? 0 : v).toFixed(f.digits).replace("-", "\u2212"), tip = $("tip");
+  const paint = (id, stops) => { const x = $(id).getContext("2d"); x.putImageData(new ImageData(new Uint8ClampedArray(ramp(stops)), 256, 1), 0, 0); };
+  function refresh() {
+    const d = lab.data, f = d.fields[lab.what], [a, b] = lab.scale(), plus = lab.mode === 2 ? "+" : "";
+    paint("ramp", lab.mode === 2 ? MISS : VIRIDIS); $("low").textContent = show(a, f) + (plus && " or less"); $("high").textContent = plus + show(b, f) + (plus && " or more");
+    $("unit").textContent = lab.mode === 2 ? `network minus finite elements, ${f.unit}` : `${f.name}, ${f.unit}`;
+    $("verdict").innerHTML = `<b>${f.error}%</b>typical (RMS) error of the ${f.of}, as a share of ${f.of === "velocity" ? "its size" : "how much it varies"}`; tip.hidden = true; lab.draw();
+  }
+  async function open(name) {
+    const d = DATA[name]; $("wait").hidden = false; await lab.show(d); $("wait").hidden = true;
+    lab.look.whole = false; $("cut").disabled = false; $("lines").hidden = !d.streams; lab.axis = d.solid ? 2 : 1; lab.cut = .5; $("cut").value = 50; document.querySelectorAll("#axis input")[lab.axis].checked = true; // the cut that shows most
+    $("what").innerHTML = d.fields.map((f, i) => `<label><input type="radio" name="what" value="${i}"${i ? "" : " checked"}><span>${f.name[0].toUpperCase() + f.name.slice(1)}</span></label>`).join("");
+    $("about").textContent = d.about; refresh();
+  }
+  const load = name => DATA[name] ? Promise.resolve() : new Promise((done, fail) => { const s = document.createElement("script"); s.src = `data/${name}.js`; s.onload = done; s.onerror = fail; document.body.append(s); });
+  let asked = 0;
+  $("problem").addEventListener("change", async e => {
+    const mine = ++asked, name = e.target.value; $("wait").textContent = "Loading the result"; $("wait").hidden = false;
+    try { await load(name); if (mine === asked) await open(name); } catch (_) { $("wait").textContent = "The result did not load. Choose it again to retry."; }
+  });
+  $("what").addEventListener("change", e => { lab.what = +e.target.value; refresh(); });
+  $("mode").addEventListener("change", e => { lab.mode = +e.target.value; refresh(); });
+  $("axis").addEventListener("change", e => { const a = +e.target.value; lab.look.whole = a === 3; if (a < 3) lab.axis = a; $("cut").disabled = a === 3; tip.hidden = true; lab.draw(); go(); });
+  $("cut").addEventListener("input", e => { lab.cut = e.target.value / 100; tip.hidden = true; lab.draw(); });
+  lab.onturn = () => { tip.hidden = true; };
+  const point = e => {
+    const p = lab.look.whole ? null : lab.pick(e.clientX, e.clientY); tip.hidden = !p; if (!p) return;
+    const f = lab.data.fields[lab.what], v = lab.value(p), box = document.querySelector(".stage").getBoundingClientRect();
+    tip.innerHTML = `<b>Network ${show(v.net, f)} ${f.unit}</b><br>Finite elements ${show(v.check, f)} ${f.unit}`;
+    tip.style.left = Math.max(6, Math.min(box.width - tip.offsetWidth - 6, e.clientX - box.left + 16)) + "px"; tip.style.top = Math.max(6, e.clientY - box.top - tip.offsetHeight - 14) + "px";
+  };
+  $("cutview").addEventListener("pointermove", e => { if (!e.buttons) point(e); }); $("cutview").addEventListener("click", point); $("cutview").addEventListener("pointerleave", e => { if (e.pointerType === "mouse") tip.hidden = true; });
+  window.lab = lab;
+  await open("ball");
+})();
