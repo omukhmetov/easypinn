@@ -49,7 +49,7 @@ figure img { display: block; width: 100%; height: auto; border: 1px solid var(--
 
 .keys { display: flex; flex-wrap: wrap; gap: 6px 26px; margin-bottom: 22px; } .keys span::before { content: ""; display: inline-block; width: 13px; height: 13px; margin-right: 8px; vertical-align: -1px; background: var(--c); }
 .v { --c: #46307e; } .p { --c: #21918c; } .t { --c: #d9601a; } .v::before, .dot.v { border-radius: 50%; } .t::before, .dot.t { transform: rotate(45deg) scale(.88); }
-.charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 40px 56px; align-items: start; margin-bottom: 28px; } .charts h3 { margin-bottom: 12px; }
+.charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 40px 56px; align-items: start; margin-bottom: 28px; } .charts h3 { margin-bottom: 12px; } .charts .row + h3 { margin-top: 36px; }
 .row { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 14px; font-size: 15px; line-height: 1.2; } .row > span { align-self: center; padding: 4px 0; } .row small { color: var(--soft); font-size: 14px; white-space: nowrap; }
 .track { position: relative; min-height: 32px; background: linear-gradient(90deg, var(--good) 50%, var(--mid) 50% 84.95%, var(--bad) 84.95%); } .row + .row .track { border-top: 1px solid #fff; }
 .dot { position: absolute; top: 50%; width: 13px; height: 13px; margin: -6.5px; background: var(--c); box-shadow: 0 0 0 1.5px #fff; }

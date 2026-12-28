@@ -5,7 +5,7 @@
   const cloud = numbers(W.points), count = cloud.length / 2, px = i => L + cloud[2 * i] / 65535 * (R - L), py = i => B + cloud[2 * i + 1] / 65535 * (T - B);
   const trace = (loops, x, y) => { const p = new Path2D(); for (const l of loops) { l.forEach(([a, b], i) => i ? p.lineTo(x(a), y(b)) : p.moveTo(x(a), y(b))); p.closePath(); } return p; };
   $w("count").textContent = count.toLocaleString("en"); $w("rows").textContent = W.rows.join("\n");
-  const e = W.errors; $w("worderror").textContent = `Against the finite element solution the network is off by ${e.temperature}%. Training took ${Math.round(W.seconds / 60)} minutes on three processor cores.`;
+  const e = W.errors; $w("worderror").textContent = `Against the finite element solution the network is off by ${e.temperature}%. Training took ${Math.round(W.seconds / 60)} minutes on two processor cores.`;
 
   unpack(W.field).then(field => {
     const picture = document.createElement("canvas"); picture.width = nx; picture.height = ny;

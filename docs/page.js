@@ -2,15 +2,21 @@
 const $ = id => document.getElementById(id), still = matchMedia("(prefers-reduced-motion: reduce)");
 
 // Measured errors in percent (velocity, pressure, temperature), from the README of the library.
-const TRIED = {
-  "3D shapes": [["Round pipe", 13, .3, .6], ["Square channel", 12, .3, 1.0], ["Bend", 32, 1.3, 1.3], ["Hot ball in a channel", 11, 1.4, 1.9, 1.3], ["Step", 29, 1.8, 2.2], ["Cube on the floor", 19, 2.7, 4.5], ["Cube in the middle", 11, 3.2, 2.7], ["Hot ball, faster", 113, 3.6, 6.5, 8.5], ["Box with a moving lid", 10, 6.4, 9.8]],
-  "Flat shapes": [["Moving wall", 40, 0, .1, 0], ["Nozzle", 39, .2, .2, .6], ["Two cylinders", 51, .3, .6, .6], ["Two streams mixing", 39, .5, .6, .3], ["Outline only, no inner points", 53, .6, 1.4, 1.7], ["Box with a moving lid", 50, 1.5, 1.0, 1.2], ["Tee with two outlets", 40, .4, 1.5, 1.4], ["Bend", 76, .8, 1.7, 1.8], ["Bank of tubes", 45, 1.3, 1.3, 1.8], ["Square bar", 54, 1.2, 2.2, 1.9], ["Gap in a partition", 20, 2.2, 1.8, 1.9], ["Air past a bar", 249, .8, 2.3, 1.9], ["Step", 112, .3, 1.2, 2.4], ["Tilted thin plate", 55, .8, 2.7, 1.6], ["Thin wing, faster", 112, .5, 4.0], ["Water past a hot pipe", 105, .3, .6, 4.5], ["Thin wing", 22, .3, 4.8]],
-};
+const TRIED = [
+  { "3D flows": [["Round pipe", 13, .3, .6], ["Square channel", 12, .3, 1.0], ["Bend", 32, 1.3, 1.3], ["Hot ball in a channel", 11, 1.4, 1.9, 1.3], ["Step", 29, 1.8, 2.2], ["Cube on the floor", 19, 2.7, 4.5], ["Cube in the middle", 11, 3.2, 2.7], ["Hot ball, faster", 113, 2.2, 5.1, 4.1], ["Box with a moving lid", 10, 4.8, 9.1]],
+    "Heat alone": [["Flat part", , , , .1], ["Channel with a given flow", , , , .2], ["3D part", , , , .6], ["Thin plate, three channels", , , , 1.4], ["Plate with the word easypinn", , , , 2.7], ["Thin plate under a hot chip", , , , 3.5]] },
+  { "Flat flows": [["Moving wall", 40, 0, .1, 0], ["Nozzle", 39, .2, .2, .6], ["Two cylinders", 51, .3, .6, .5], ["Two streams mixing", 39, .5, .6, .3], ["Outline only, no inner points", 53, .6, 1.4, 1.6], ["Box with a moving lid", 50, 1.5, 1.0, 1.2], ["Tee with two outlets", 40, .4, 1.5, 1.4], ["Bend", 76, .8, 1.7, 1.2], ["Bank of tubes", 45, 1.3, 1.3, 1.8], ["Square bar", 54, 1.2, 2.2, 1.7], ["Gap in a partition", 20, 2.2, 1.8, 1.9], ["Air past a bar", 249, .8, 2.3, 1.8], ["Step", 112, .3, 1.2, 1.0], ["Tilted thin plate", 55, .8, 2.7, 1.0], ["Thin wing, faster", 112, .5, 4.0], ["Water past a hot pipe", 105, .3, .6, 3.0], ["Thin wing", 22, .3, 4.8]] },
+];
 {
   const at = v => (Math.log10(Math.max(v, .1)) + 1) * 50, names = ["velocity", "pressure", "temperature"];
-  $("charts").innerHTML = Object.entries(TRIED).map(([title, rows]) => `<div><h3>${title}</h3>${rows.map(([name, re, ...e]) =>
-    `<div class="row"><span>${name} <small>Re ${re}</small></span><div class="track" role="img" aria-label="${e.map((v, i) => `${names[i]} ${v}%`).join(", ")}" title="${e.map((v, i) => `${names[i]} ${v || "under 0.1"}%`).join(", ")}">${e.map((v, i) => `<i class="dot ${"vpt"[i]}" style="left:${at(v)}%"></i>`).join("")}</div></div>`).join("")}
-    <div class="row"><span></span><div class="ticks">${[["0.1%", 0], ["1%", 50], ["5%", 84.95], ["10%", 100, "last"]].map(([t, x, k]) => `<span class="${k || ""}" style="left:${x}%">${t}</span>`).join("")}</div></div></div>`).join("");
+  const worst = row => Math.max(...row.slice(2).filter(v => v !== undefined));
+  const line = ([name, re, ...e]) => {
+    const got = e.map((v, i) => [v, i]).filter(([v]) => v !== undefined), words = got.map(([v, i]) => `${names[i]} ${v || "under 0.1"}%`).join(", ");
+    return `<div class="row"><span>${name}${re ? ` <small>Re ${re}</small>` : ""}</span><div class="track" role="img" aria-label="${words}" title="${words}">${got.map(([v, i]) => `<i class="dot ${"vpt"[i]}" style="left:${at(v)}%"></i>`).join("")}</div></div>`;
+  };
+  const ticks = [["0.1%", 0], ["1%", 50], ["5%", 84.95], ["10%", 100, "last"]].map(([t, x, k]) => `<span class="${k || ""}" style="left:${x}%">${t}</span>`).join("");
+  $("charts").innerHTML = TRIED.map(column => `<div>${Object.entries(column).map(([title, rows]) =>
+    `<h3>${title}</h3>${rows.sort((a, b) => worst(a) - worst(b)).map(line).join("")}<div class="row"><span></span><div class="ticks">${ticks}</div></div>`).join("")}</div>`).join("");
 }
 
 $("copy").addEventListener("click", async () => {

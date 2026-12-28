@@ -92,11 +92,11 @@ result = problem.solve()</pre></li>
 <section id="accuracy" class="wrap">
   <div class="head">
     <h2>Where it is accurate, and where it is not yet</h2>
-    <p>Every answer is compared with a finite element solution before you see it. Up to 1% easypinn calls it good, up to 5% approximate, and beyond that it warns you. These are the flow problems it was tried on, each run once in normal mode.</p>
+    <p>Every answer is compared with a finite element solution before you see it. Up to 1% easypinn calls it good, up to 5% approximate, and beyond that it warns you. These are the problems it was tried on, each run once in normal mode.</p>
   </div>
   <p class="keys"><span class="v">velocity</span><span class="p">pressure</span><span class="t">temperature</span></p>
   <div class="charts" id="charts"></div>
-  <p class="small">Error on a logarithmic scale, as a share of the size of the velocity or of the variation of the pressure and temperature. Re is the Reynolds number. For the ball at Re 113 the finite element solution may itself be off by about 4%. Flat problems were measured with version 0.10 and 3D problems with 0.11.</p>
+  <p class="small">Error on a logarithmic scale, as a share of the size of the velocity or of the variation of the pressure and temperature. Re is the Reynolds number. For the ball at Re 113 the pressure of the finite element solution may itself be off by about 3%. Measured with version 0.13; the velocities and pressures in flat flows are from version 0.10, and the way they are computed has not changed since.</p>
 </section>
 
 <section id="unknown" class="deep"><div class="wrap two bleed">
@@ -131,12 +131,12 @@ result = problem.solve()</pre></li>
   <p>Physics-informed networks, point clouds and inverse problems all existed before, for example in <a href="https://github.com/lululxvi/deepxde">DeepXDE</a>. easypinn makes them usable by someone who does not write equations. Getting there took more than a simple interface.</p></div>
   <div class="facts">
     <div><h3>Fluid cannot appear or vanish</h3><p>The network does not give the velocity itself. It gives a stream function in 2D and a vector potential in 3D, so the fluid inside is conserved whatever the weights are.</p></div>
-    <div><h3>Forces are balanced in small cells</h3><p>At a sharp edge the equations grow without limit, and a network trained on single points fails there. easypinn balances what enters and leaves each small cell.</p></div>
-    <div><h3>Newton steps in place of thousands of small ones</h3><p>Flow networks are trained with the Levenberg–Marquardt method on all weights. The hot ball took 60 steps for the flow and 35 for the heat.</p></div>
+    <div><h3>Forces and heat are balanced in small cells</h3><p>At a sharp edge the equations grow without limit, and a network trained on single points fails there. easypinn balances what enters and leaves each small cell.</p></div>
+    <div><h3>Newton steps in place of thousands of small ones</h3><p>Solids and flows are trained with the Levenberg–Marquardt method on all weights. The hot ball took 60 steps for the flow and 35 for the heat.</p></div>
     <div><h3>A judge that is not a network</h3><p>The same shape is solved with finite elements on a refined mesh, written for this library. At sharp edges, where even that solution cannot give the pressure, the places are left out and the report says so.</p></div>
   </div>
   <div class="limits"><h3>What it does not do</h3>
-  <ul><li>Solids with many small details are not there yet. The word at the top was trained with a larger network and in Newton steps, which version 0.12 uses for heat in a flow. With the usual settings for solids the same word comes out 76% off, and the check says so.</li><li>It is not instant. Every new problem is trained from zero: the hot ball took <span id="minutes"></span> minutes on four processor cores.</li><li>Flows are steady. Swinging wakes and turbulence are not computed.</li><li>Heat does not yet drive the flow, so warm fluid does not rise.</li><li>In 3D, a moving lid against a wall and faster flows with heat still miss by more than 5%.</li></ul></div>
+  <ul><li>A strong heat flux on a small spot of a thin part is still a few percent off.</li><li>It is not instant. Every new problem is trained from zero: the hot ball took <span id="minutes"></span> minutes on four processor cores.</li><li>Flows are steady. Swinging wakes and turbulence are not computed.</li><li>Heat does not yet drive the flow, so warm fluid does not rise.</li><li>In 3D, the pressure in a box with a moving lid and in faster flows is still more than 5% off.</li></ul></div>
 </section>
 </main>
 
