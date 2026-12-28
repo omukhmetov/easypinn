@@ -18,5 +18,5 @@ problem = PoissonShape(
 problem.check()
 
 # The network is set by hand here; leave a setting out to use the usual value.
-result = problem.solve(layers=3, neurons=32, lbfgs_steps=3000, activation="tanh", outline_weight=30)
+result = problem.solve(layers=3, neurons=32, newton_steps=60, activation="tanh", outline_weight=10)
 result.plot()

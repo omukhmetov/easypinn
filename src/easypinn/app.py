@@ -20,13 +20,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from .flow import FlowShape, _HeatInFlow, read_flow_conditions
+from .flow import FlowShape, read_flow_conditions
 from .geometry import Geometry
 from .history import write_histories
 from .messages import EasyPinnError, fail, set_language, text
 from .placing import Placing
 from .result import COLORS
-from .shape import SENSOR_WEIGHT, Flux, PoissonShape, read_conditions, read_sensors
+from .shape import CARRIED_OUTLINE, SENSOR_OUTLINE, SENSOR_WEIGHT, Flux, PoissonShape, read_conditions, read_sensors
 from .template import make_channel_template, make_flow_template, make_sensor_template, make_template
 from .training import FLOW_QUALITY, HEAT_QUALITY, QUALITY, SOLID_FLOW_QUALITY, SOLID_HEAT_QUALITY, sample, settings_for, watching
 
@@ -297,9 +297,13 @@ class Workshop:
         from .drawing import draw_training_points
 
         shape, flow = self._shape(key), given.get("task") == "flow"
+        solid = shape.dimensions == 3
+        usual = (SOLID_FLOW_QUALITY if solid else FLOW_QUALITY) if flow else SOLID_HEAT_QUALITY if solid else HEAT_QUALITY
+        if given.get("sensors"):
+            usual = None  # a number is looked for with the common settings
         count = _settings({"points": given.get("count", "")})
-        settings = settings_for(given.get("quality"), count, (SOLID_FLOW_QUALITY if shape.dimensions == 3 else FLOW_QUALITY) if flow else None)
-        placing = Placing(shape, (FlowShape if flow else PoissonShape)._follow, **_placing(json.loads(given.get("placing") or "{}")))
+        settings = settings_for(given.get("quality"), count, usual)
+        placing = Placing(shape, 0.0 if usual is None else PoissonShape._follow, **_placing(json.loads(given.get("placing") or "{}")))
         seed = int(_number("seed", given.get("seed") or "0"))
         places = placing.spread(*sample(min(settings.points, 20000), shape.dimensions, seed))
         return self._picture(lambda save: draw_training_points(shape, places, save, units=True))
@@ -422,9 +426,10 @@ def usual_settings():
     """What the fields show while they are empty."""
     weights = {
         "solid": PoissonShape._extra_settings["outline_weight"],
-        "carried": PoissonShape._extra_settings["outline_weight"],
-        "heat": _HeatInFlow._extra_settings["outline_weight"],
+        "carried": CARRIED_OUTLINE,
+        "heat": CARRIED_OUTLINE,
         "flow": FlowShape._extra_settings["outline_weight"],
+        "sensors": SENSOR_OUTLINE,
     }
     return {"quality": {name: asdict(settings) for name, settings in QUALITY.items()},
             "flow_quality": {name: asdict(settings) for name, settings in FLOW_QUALITY.items()},

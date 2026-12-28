@@ -6,8 +6,11 @@ from pathlib import Path
 
 import numpy as np
 import torch
+from scipy.spatial import cKDTree
 
 from . import mesh
+from .balance import Balance, Cells, Part
+from .begin import begin_flat, begin_solid
 from .geometry import Geometry
 from .inputs import DTYPE, field, number, require_finite
 from .messages import fail, text
@@ -15,7 +18,7 @@ from .placing import SETTINGS, Placing
 from .problem import Problem
 from .result import ShapeResult
 from .tables import Table
-from .training import sample
+from .training import HEAT_QUALITY, SOLID_HEAT_QUALITY, sample
 
 COLUMNS = {
     "group": "group", "type": "type", "value": "value",
@@ -35,7 +38,10 @@ _SENSOR_COLUMNS = {
 }
 
 
+_BALANCE = 10.0  # how much the balance of heat counts
 SENSOR_WEIGHT = 30.0  # how much more a miss at a sensor counts than one in the equation
+CARRIED_OUTLINE = 3.0  # how much more a miss on the outline counts, for heat in a flow
+SENSOR_OUTLINE = 100.0  # and a miss on the outline, when a number is looked for
 
 
 class Flux:
@@ -132,9 +138,10 @@ class PoissonShape(PointsInside, Problem):
     _hints = ("hint_smoother",)
     _result_type = ShapeResult
     _refinements = 2  # how often the cells of the classical solver are cut
-    # How much more a miss on the outline counts than a miss inside. Training
-    # starts with a third of it: a large weight at once can leave it stuck.
-    _extra_settings = {"outline_weight": 30.0}
+    # How much more a miss on the outline counts than a miss inside, and a further factor for the misses inside.
+    _extra_settings = {"outline_weight": 10.0, "equation_weight": 1.0}
+    _follow = 0.5
+    _close = np.empty(0, int)  # nodes that need a closer look
     found = None  # the number found from the sensors
 
     def __init__(self, geometry, boundary=None, source=0, conductivity=1, velocity=None,
@@ -173,17 +180,23 @@ class PoissonShape(PointsInside, Problem):
         # Rough size of the answer: values on the outline, source and flux.
         volume = mesh.measures(shape.nodes, shape.cells).sum()
         thickness = shape.dimensions * volume / mesh.face_sizes(shape.nodes, shape.faces).sum()
-        flux = max((float(np.abs(q).max()) for _, q in self._fluxes), default=0.0)
-        rise = float(heating.abs().max()) * thickness**2 / 2 + flux * shape.size
+        rise = float(heating.abs().max()) * thickness**2 / 2 + self._rise_from_flux(volume / shape.size)
         if self.unknown:
             fixed = np.append(fixed, self._sensors[1])  # they tell the size of the answer better
             rise = self._first_guess(rise, float(np.ptp(fixed)))
         self._middle = float((fixed.max() + fixed.min()) / 2)
         self._scale = max(float(np.ptp(fixed)), rise) or 1.0
         self._find_jumps()
+        self._quality = HEAT_QUALITY if shape.dimensions == 2 else SOLID_HEAT_QUALITY
+        if self._velocity:
+            # Heat that is carried away forgives less where the balance is missed.
+            self._extra_settings = self._extra_settings | {"outline_weight": CARRIED_OUTLINE}
+        else:
+            self._rise = 0  # nothing to switch on
         if self.unknown:
-            self._unknowns = 1
-            self._extra_settings = {**self._extra_settings, "sensor_weight": SENSOR_WEIGHT}
+            # Here the network looks at single points, with the optimizers that also find the number.
+            self._unknowns, self._quality, self._follow = 1, None, 0.0
+            self._extra_settings = self._extra_settings | {"outline_weight": SENSOR_OUTLINE, "sensor_weight": SENSOR_WEIGHT}
 
     def _first_guess(self, rise, spread):
         """Where the search starts: the conductivity that gives a temperature rise of the measured size."""
@@ -277,6 +290,17 @@ class PoissonShape(PointsInside, Problem):
             print(f"  {name}: {words}")
         return draw_groups(shape, {name: f"{name}: {words}" for name, words in self._words.items()}, save)
 
+    def _rise_from_flux(self, section):
+        """Roughly how much hotter the fluxes make the shape. section: its usual cross-section."""
+        shape, rise = self.geometry, 0.0
+        cold = cKDTree(shape.nodes[list(self._fixed)])
+        for faces, flux in self._fluxes:
+            if np.any(flux):
+                way = cold.query(shape.nodes[faces].mean(1))[0].max()
+                narrow = max(mesh.face_sizes(shape.nodes, faces).sum() / section, 1.0)
+                rise = max(rise, float(np.abs(flux).max()) * way * min(narrow, 100.0))
+        return rise
+
     def _collect(self, boundary):
         """Turn conditions on groups into fixed node values and fluxes through faces."""
         shape = self.geometry
@@ -330,10 +354,12 @@ class PoissonShape(PointsInside, Problem):
             self._group_faces.append(faces[whole])
             held |= whole
         self._fluxes = []
+        owned = held.copy()
         if fluxes:
             names = list(fluxes)
             best = self._owners(inside, names)
             best[held] = -1
+            owned |= best >= 0
             for index, name in enumerate(names):
                 chosen = faces[best == index]
                 if name == self.unknown:
@@ -343,6 +369,12 @@ class PoissonShape(PointsInside, Problem):
                 if len(chosen):
                     values = require_finite(name, fluxes[name](*_tensor(shape.nodes[chosen].mean(1).T)))
                     self._fluxes.append((chosen, values.numpy() / self.conductivity))
+        # Between two groups with given temperatures the temperature changes evenly.
+        between = faces[~owned & np.isin(faces, list(self._fixed)).all(1)]
+        if len(between):
+            self._value_groups.append({node: self._fixed[node] for node in np.unique(between).tolist()})
+            self._group_faces.append(between)
+        self._between_groups = between
 
     def _owners(self, inside, names):
         """For each face the number of its flux group in names, or -1.
@@ -375,10 +407,11 @@ class PoissonShape(PointsInside, Problem):
         """Places on a flat outline where neighbors are held at different temperatures.
 
         The answer changes there almost at once, which a smooth network cannot
-        follow. The angle around a point just outside the shape satisfies the heat
-        equation and makes the same change, so it is put into the answer directly.
+        follow. Functions that satisfy the heat equation and make the same change
+        are put into the answer directly: a ramp where the change takes one edge
+        between two groups, an angle where two groups share a point.
         """
-        self._jumps = []
+        self._jumps, self._ramps = [], []
         shape = self.geometry
         if shape.dimensions == 3:
             return
@@ -386,39 +419,62 @@ class PoissonShape(PointsInside, Problem):
         for index, (i, j) in enumerate(shape.faces.tolist()):
             beside.setdefault(i, []).append((index, j))
             beside.setdefault(j, []).append((index, i))
-        held = np.zeros(len(shape.faces), bool)
-        known = {tuple(face) for faces in self._group_faces for face in faces.tolist()}
-        for index, face in enumerate(shape.faces.tolist()):
-            held[index] = tuple(face) in known or not (face[0] in self._fixed and face[1] in self._fixed)
-        spots = []
-        for index, (i, j) in enumerate(shape.faces.tolist()):
-            if not held[index]:  # an edge between two groups
-                spots.append(((shape.nodes[i] + shape.nodes[j]) / 2, shape.normals[index], i, j))
+        for i, j in self._gaps().tolist():
+            self._add_ramp(i, j, beside)
         for node in self._fixed:
             values = [group[node] for group in self._value_groups if node in group]
             if len(values) > 1 and np.ptp(values) > 0 and len(beside.get(node, [])) == 2:
                 (one, i), (two, j) = beside[node]
-                spots.append((shape.nodes[node], shape.normals[one] + shape.normals[two], i, j))
-        for middle, outward, i, j in spots:
-            if i not in self._fixed or j not in self._fixed:
-                continue
-            jump = self._fixed[j] - self._fixed[i]
-            length = np.linalg.norm(outward)
-            if abs(jump) < 0.02 * self._scale or length < 0.1:
-                continue
-            outward = outward / length
-            center = middle + 0.5 * shape.spacing * outward
-            ray = center + np.linspace(0.1, 2, 200)[:, None] * shape.size * outward
-            if shape.contains(*ray.T).any():
-                continue  # the shape wraps around: the angle would not be smooth in it
+                if i in self._fixed and j in self._fixed:
+                    self._add_angle(shape.nodes[node], shape.normals[one] + shape.normals[two], i, j)
 
-            def angle(place):
-                x, y = place - middle
-                return math.atan2(-outward[0] * y + outward[1] * x, -outward[0] * x - outward[1] * y)
+    def _gaps(self):
+        """Faces between two groups across which the temperature changes much."""
+        values = np.array([[self._fixed[node] for node in face] for face in self._between_groups.tolist()]).reshape(-1, self.geometry.dimensions)
+        return self._between_groups[np.ptp(values, axis=1) > 0.02 * self._scale]
 
-            start, end = angle(shape.nodes[i]), angle(shape.nodes[j])
-            if abs(end - start) > 0.3:
-                self._jumps.append((center, outward, jump / (end - start)))
+    def _add_ramp(self, i, j, beside):
+        shape = self.geometry
+        start, end = shape.nodes[i], shape.nodes[j]
+        along = (end - start) / np.linalg.norm(end - start)
+        own = next(index for index, other in beside[i] if other == j)
+        outward = shape.normals[own]
+        ramps = [(start, end)]
+        for node, other, from_start in ((i, j, True), (j, i, False)):
+            next_wall = [index for index, far in beside[node] if far != other]
+            corner = len(next_wall) == 1 and abs(shape.normals[next_wall[0]] @ outward) < 0.2
+            inwards = corner and shape.normals[next_wall[0]] @ along * (-1 if from_start else 1) > 0
+            if inwards and len(ramps) == 1:
+                # At a right corner the wall around it keeps its temperature only if
+                # the ramp is mirrored in that wall.
+                ramps.append((2 * start - end, start) if from_start else (end, 2 * end - start))
+        for first, last in ramps:
+            for foot in (first, last):
+                ray = foot + np.linspace(0.05 * shape.spacing / shape.size, 2, 200)[:, None] * shape.size * outward
+                if shape.contains(*ray.T).any():
+                    return  # the shape wraps around: the ramp would not be smooth in it
+        jump = self._fixed[j] - self._fixed[i]
+        self._ramps += [(first, along, outward, float(np.linalg.norm(last - first)), jump) for first, last in ramps]
+
+    def _add_angle(self, middle, outward, i, j):
+        shape = self.geometry
+        jump = self._fixed[j] - self._fixed[i]
+        length = np.linalg.norm(outward)
+        if abs(jump) < 0.02 * self._scale or length < 0.1:
+            return
+        outward = outward / length
+        center = middle + 0.5 * shape.spacing * outward
+        ray = center + np.linspace(0.1, 2, 200)[:, None] * shape.size * outward
+        if shape.contains(*ray.T).any():
+            return  # the shape wraps around: the angle would not be smooth in it
+
+        def angle(place):
+            x, y = place - middle
+            return math.atan2(-outward[0] * y + outward[1] * x, -outward[0] * x - outward[1] * y)
+
+        start, end = angle(shape.nodes[i]), angle(shape.nodes[j])
+        if abs(end - start) > 0.3:
+            self._jumps.append((center, outward, jump / (end - start)))
 
     def _sharp(self, *places):
         """The part of the answer that carries the jumps, and its slopes along the axes."""
@@ -428,6 +484,18 @@ class PoissonShape(PointsInside, Problem):
             total = total + rate * torch.atan2(-ox * y + oy * x, -ox * x - oy * y)
             square = x**2 + y**2
             slope_x, slope_y = slope_x - rate * y / square, slope_y + rate * x / square
+        for (cx, cy), (ax, ay), (ox, oy), length, jump in self._ramps:
+            # The mean of the angles seen from all places of the edge.
+            x, y = places[0] - cx, places[1] - cy
+            deep, first = -ox * x - oy * y, ax * x + ay * y
+            last = first - length
+            angle, other = torch.atan2(first, deep), torch.atan2(last, deep)
+            least = (1e-4 * length) ** 2
+            far, near = (torch.log(deep**2 + part**2 + least) / 2 for part in (first, last))
+            rate = jump / (math.pi * length)
+            total = total + rate * (deep * (near - far) - last * other + first * angle)
+            inward, onward = rate * (near - far), rate * (angle - other)
+            slope_x, slope_y = slope_x - ox * inward + ax * onward, slope_y - oy * inward + ay * onward
         return total, [slope_x, slope_y]
 
     def _drift(self, *places):
@@ -441,10 +509,10 @@ class PoissonShape(PointsInside, Problem):
 
     def _answer(self, network, *place):
         smooth = self._middle + self._scale * network(*self._to_unit(*place))
-        return smooth + self._sharp(*place)[0] if self._jumps else smooth
+        return smooth + self._sharp(*place)[0] if self._jumps or self._ramps else smooth
 
     def _held_places(self):
-        """Places with fixed values: inside the faces of each group, and lone points."""
+        """Places with fixed values: inside the faces of each group and between groups, and lone points."""
         size = self.geometry.dimensions
         near, rest = (0.75, 0.25) if size == 2 else (2 / 3, 1 / 6)
         shares = np.full((size, size), rest) + (near - rest) * np.eye(size)
@@ -459,7 +527,77 @@ class PoissonShape(PointsInside, Problem):
             wanted.append(np.array([group[i] for i in lone], float))
         return np.concatenate(places), np.concatenate(wanted)
 
-    def _make_residual(self, *unit, outline_weight, placing, sensor_weight=0.0):
+    def _begin(self, network):
+        if self.unknown:
+            return
+        if self.geometry.dimensions == 2:
+            begin_flat(network, self.geometry)
+        else:
+            begin_solid(network, self.geometry, self._close)
+
+    def _between(self):
+        """Places on the outline between two groups held at different temperatures.
+
+        The answer changes quickly there, and the cells need places to see it.
+        """
+        shape, gaps = self.geometry, self._gaps()
+        if not len(gaps):
+            return []
+        if shape.dimensions == 3:
+            return shape.nodes[gaps].mean(1)
+        ends = shape.nodes[gaps]
+        return np.concatenate([ends[:, 0] * (1 - part) + ends[:, 1] * part for part in (0.25, 0.5, 0.75)])
+
+    def _make_residual(self, *unit, outline_weight, equation_weight, placing, sensor_weight=0.0):
+        """What Newton's steps look at: the balance of heat in cells, see balance.py."""
+        if self.unknown:
+            return self._point_residual(*unit, outline_weight=outline_weight, equation_weight=equation_weight,
+                                        placing=placing, sensor_weight=sensor_weight)
+        shape = self.geometry
+        axes = shape.dimensions
+        width = axes * mesh.measures(shape.nodes, shape.cells).sum() / mesh.face_sizes(shape.nodes, shape.faces).sum()
+        between = self._between()
+        cells = Cells(shape, placing.spread(*unit[:axes]), between)
+        places = _tensor(cells.places.T)
+        spots = torch.stack(self._to_unit(*places))
+        at_once = cells.at_once
+        drift = [part * width for part in self._drift(*places)] if self._velocity else [torch.zeros_like(places[0])] * axes
+        appears = self._source(*places) * width**2 / (self.conductivity * self._scale)
+        known = torch.zeros(axes, len(spots[0]), dtype=DTYPE)
+        if self._jumps or self._ramps:
+            known = torch.stack(self._sharp(*places)[1]) * width / self._scale
+        ratio = (width / self._extent).tolist()
+
+        def heat(network, share, piece):
+            """What flows through each cell along each axis, and what is lost there."""
+            cut = balance.cuts[piece]
+            at = slice(at_once * cut[0], at_once * (cut[-1] + 1))
+            slopes = network.with_second_derivatives(*spots[:, at])[1][:axes, :, 0]
+            slopes = [slopes[k] * ratio[k] + known[k, at] for k in range(axes)]
+            lost = share * sum(speed[at] * slope for speed, slope in zip(drift, slopes)) - appears[at]
+            return torch.stack([*slopes, lost]).unflatten(1, (-1, at_once)).mean(2)
+
+        there, wanted = self._held_places()
+        fixed = self._to_unit(*_tensor(there.T))
+        if self._jumps or self._ramps:
+            wanted = wanted - self._sharp(*_tensor(there.T))[0].numpy()
+        wanted = (_tensor(wanted) - self._middle) / self._scale
+
+        def given(network, share, piece):
+            now = network.with_second_derivatives(*fixed)[0][:, 0]
+            return outline_weight * (now - wanted)[None] / math.sqrt(len(wanted))
+
+        load = np.zeros(len(cells.nodes))
+        for faces, flux in self._fluxes:
+            enters = flux * width**2 / self._scale * mesh.face_sizes(shape.nodes, faces) / axes
+            np.add.at(load, cells.numbers[faces], -enters[:, None])
+        held = cells.numbers[np.fromiter(self._fixed, int)]
+        held = np.append(held[held >= 0], cells.border + np.arange(len(between)))
+        balance = Balance(heat, "equation", cells, held, width, _BALANCE * equation_weight, (tuple(range(axes + 1)),), True, load,
+                          torch.stack(drift).unflatten(1, (-1, at_once)).mean(2).numpy())
+        return [balance, Part(given, "outline", outline_weight)]
+
+    def _point_residual(self, *unit, outline_weight, equation_weight, placing, sensor_weight):
         shape = self.geometry
         size, count = shape.size, shape.dimensions
         places = _tensor(placing.spread(*unit).T)
@@ -469,14 +607,14 @@ class PoissonShape(PointsInside, Problem):
         if self._velocity:
             drift = [part * size for part in self._drift(*places)]
             # A fast flow makes the equation large: bring it back to normal size.
-            if self._jumps:
+            if self._jumps or self._ramps:
                 sharp = self._sharp(*places)[1]
                 load = load - sum(speed * slope for speed, slope in zip(drift, sharp)) * size / self._scale
             weight_inside = 1 / max(float(sum(part**2 for part in drift).mean().sqrt()) / 10, 1.0)
 
         places, wanted = self._held_places()
         fixed = self._to_unit(*_tensor(places.T))
-        if self._jumps:
+        if self._jumps or self._ramps:
             wanted = wanted - self._sharp(*_tensor(places.T))[0].numpy()
         wanted = (_tensor(wanted) - self._middle) / self._scale
 
@@ -495,7 +633,7 @@ class PoissonShape(PointsInside, Problem):
                 for index, (_, q) in enumerate(self._fluxes)
             ]))
             already = torch.zeros_like(flux)
-            if self._jumps:
+            if self._jumps or self._ramps:
                 sharp = self._sharp(*_tensor(shape.nodes[faces].mean(1).T))[1]
                 already = sum(slope * part for slope, part in zip(sharp, normal)) * size / self._scale
             through = middle, normal, flux, weight, already, looked_for
@@ -503,7 +641,7 @@ class PoissonShape(PointsInside, Problem):
         measured = None
         if self.unknown:
             spots, wanted_there = _tensor(self._sensors[0].T), _tensor(self._sensors[1])
-            if self._jumps:
+            if self._jumps or self._ramps:
                 wanted_there = wanted_there - self._sharp(*spots)[0]
             measured = self._to_unit(*spots), (wanted_there - self._middle) / self._scale
 
@@ -525,7 +663,7 @@ class PoissonShape(PointsInside, Problem):
             balance = sum(seconds) + share * heat
             if drift:
                 balance = weight_inside * balance
-            parts = [("equation", 1, balance), ("outline", outline_weight, network(*fixed) - wanted)]
+            parts = [("equation", equation_weight, balance), ("outline", outline_weight, network(*fixed) - wanted)]
             if through:
                 middle, normal, flux, weight, already, looked_for = through
                 firsts, _ = slopes_of(network, middle)

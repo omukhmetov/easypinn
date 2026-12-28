@@ -118,6 +118,16 @@ def test_each_optimizer_can_train_the_flow_alone(channel):
         problem.solve(newton_steps=0)
 
 
+def test_weights_of_the_parts_can_be_set(channel):
+    problem = FlowShape(channel, {"inlet": {"speed": "1.5*(1-4*y^2)"}, "outlet": {"outlet": True}, "walls": {"wall": True}}, viscosity=1)
+    few = {"quality": "fast", "quiet": True, "newton_steps": 2, "neurons": 8, "points": 100}
+    plain = problem.solve(**few)
+    same = problem.solve(**few, equation_weight=1, passes_weight=1, outlet_weight=1)
+    assert same.errors == plain.errors
+    for name in ("equation_weight", "passes_weight", "outlet_weight"):
+        assert problem.solve(**few, **{name: 5}).errors != plain.errors
+
+
 def test_copies_of_the_weights_give_the_same_answer():
     """Newton's steps see the same network, and the right slopes of every miss."""
     from easypinn.training import FLOW_QUALITY, Network, _Separate, _slopes

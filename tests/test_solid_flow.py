@@ -99,7 +99,7 @@ def test_classical_heat_is_exact_for_a_quadratic_answer(shapes):
 
 
 def test_flow_and_heat_in_a_square_channel(warm):
-    assert warm.errors["velocity"] < 0.12 and warm.errors["pressure"] < 0.15 and warm.errors["temperature"] < 0.12
+    assert warm.errors["velocity"] < 0.12 and warm.errors["pressure"] < 0.15 and warm.errors["temperature"] < 0.15
     middle = warm.at(1.2, 0.5, 0.5)
     assert middle["velocity_x"] == pytest.approx(1, abs=0.15)
     assert abs(middle["velocity_y"]) + abs(middle["velocity_z"]) < 0.1

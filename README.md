@@ -277,48 +277,45 @@ Poisson2D(width=1, height=1, source=100, edges=20, conductivity=50).solve().plot
 Without any settings, ready values are used. You can set any of them by hand; the others are taken from `quality`:
 
 ```python
-problem.solve(layers=4, neurons=50, points=3000, adam_steps=1000, lbfgs_steps=5000, learning_rate=0.005)
+problem.solve(layers=4, neurons=50, points=3000, newton_steps=100, activation="tanh")
 ```
 
-| Setting | What it is | fast | normal | high |
+| Setting | What it is |
+| --- | --- |
+| `layers`, `neurons` | hidden layers, and neurons in each of them |
+| `points` | points where the equation is checked |
+| `newton_steps` | steps of Newton's method (Levenberg–Marquardt), only for a shape from a CSV file |
+| `adam_steps`, `lbfgs_steps` | steps of the Adam and L-BFGS optimizers, 0 turns one off |
+| `learning_rate` | learning rate of Adam, usually 0.005 |
+| `activation` | activation function: `"tanh"` as usual, `"sin"`, `"swish"` |
+| `outline_weight` | how many times more the conditions on the outline count than the equation, only for a shape from a CSV file |
+| `equation_weight` | how many times the usual weight of the equation (balance of heat or forces) is taken, usually 1 |
+| `passes_weight`, `outlet_weight` | the same for the amount of fluid that gets through the outline, and for the condition where it leaves; only `FlowShape` |
+| `sensor_weight` | how many times more the sensors count than the equation, only with `sensors`, usually 30 |
+
+The usual numbers depend on the problem (fast / normal / high):
+
+| Problem | Layers of neurons | `points` | `newton_steps` | `outline_weight` |
 | --- | --- | --- | --- | --- |
-| `layers` | hidden layers | 3 | 3 | 4 |
-| `neurons` | neurons in each layer | 24 | 32 | 40 |
-| `points` | points where the equation is checked | 700 | 1200 | 2500 |
-| `adam_steps` | steps of the Adam optimizer, 0 turns it off | 300 | 500 | 1000 |
-| `lbfgs_steps` | steps of the L-BFGS optimizer, 0 turns it off | 700 | 1800 | 6000 |
-| `learning_rate` | learning rate of Adam | 0.005 | 0.005 | 0.005 |
-| `activation` | activation function: `"tanh"`, `"sin"`, `"swish"` | tanh | tanh | tanh |
-| `sensor_weight` | how many times more the sensors count than the equation, only with `sensors` | 30 | 30 | 30 |
-| `outline_weight` | how many times more the conditions on the outline count than the equation, only for a shape from a CSV file | 30 | 30 | 30 |
+| `PoissonShape`, flat | 3 of 24 / 3 of 32 / 4 of 36 | 1200 / 2500 / 4000 | 30 / 60 / 120 | 10, with a velocity 3 |
+| `PoissonShape`, 3D | 3 of 24 / 3 of 26 / 3 of 34 | 1200 / 1500 / 2800 | 20 / 35 / 60 | 10, with a velocity 3 |
+| `FlowShape`, flat: the flow | 3 of 24 / 3 of 32 / 4 of 36 | 1200 / 2500 / 4000 | 60 / 100 / 200 | 3 |
+| `FlowShape`, 3D: the flow | 3 of 24 / 3 of 26 / 3 of 34 | 1200 / 1500 / 2800 | 25 / 60 / 100 | 3 |
 
-`FlowShape` has two networks, one for the flow and one for the temperature. The settings apply to both, and `heat={...}` changes only the second:
-`problem.solve(neurons=40, heat={"newton_steps": 100})`. Both networks are trained with Newton's method (Levenberg–Marquardt),
-and their usual numbers are different:
+- For all of these `adam_steps` and `lbfgs_steps` are 0. If you turn them on, they run before the Newton steps.
+- `Heat1D`, `Poisson2D` and any shape where a number is looked for from sensors train without Newton's method: 3 layers of 24, 3 of 32 or
+  4 of 40 neurons, 700, 1200 or 2500 points, 300, 500 or 1000 Adam steps, then 700, 1800 or 6000 L-BFGS steps. The `outline_weight` with sensors is 100.
+- Quick flows get more by themselves, unless you give the number yourself: in 3D above a Reynolds number of 50 twice as many Newton steps, and
+  the temperature, where the flow carries heat much faster than it spreads (Peclet number above 50), twice as many Newton steps on a flat
+  shape and 2.5 times as many points in 3D.
+- `FlowShape` has a second network for the temperature, with the usual numbers of `PoissonShape`. The settings apply to both networks, except
+  `newton_steps` and the weights, which apply only to the flow. `heat={...}` changes only the second one:
+  `problem.solve(neurons=40, heat={"newton_steps": 100})`.
+- The weights tell the training which misses to repair first. Change them a little, 2 or 3 times, and compare the error in the report:
+  a weight that is far too large or small spoils the answer.
+- A Newton step quickly becomes expensive: with twice as many neurons it takes about ten times longer.
 
-| Setting of `FlowShape` | fast | normal | high |
-| --- | --- | --- | --- |
-| `layers`, `neurons` | 3 of 24 | 3 of 32 | 4 of 36 |
-| `points` | 1200 | 2500 | 4000 |
-| `newton_steps`: Newton steps for the flow | 60 | 100 | 200 |
-| `newton_steps` in `heat={...}`: for the temperature | 30 | 60 | 120 |
-| `adam_steps`, `lbfgs_steps` | 0 | 0 | 0 |
-| `outline_weight` | 3 | 3 | 3 |
-
-For a 3D shape each step costs more, so the usual numbers are smaller:
-
-| Setting of `FlowShape` in 3D | fast | normal | high |
-| --- | --- | --- | --- |
-| `layers`, `neurons` | 3 of 24 | 3 of 26 | 3 of 34 |
-| `points` | 1200 | 1500 | 2800 |
-| `newton_steps`: Newton steps for the flow | 25 | 60 | 100 |
-| `newton_steps` in `heat={...}`: for the temperature | 20 | 35 | 60 |
-
-Adam and L-BFGS can be turned on here too; then they run before the Newton steps. `newton_steps` and `outline_weight`
-given directly in `solve()` apply only to the network for the flow. A Newton step quickly becomes expensive: with twice as many
-neurons it takes about ten times longer.
-
-If the answer is not accurate, first raise `lbfgs_steps`, or `newton_steps` and `points` for a flow.
+If the answer is not accurate, first raise `newton_steps` and `points` (`lbfgs_steps` for a rod, a plate or a search from sensors).
 
 ### When the training stops
 
@@ -356,37 +353,56 @@ What does not work well yet:
 - If the reference calculation does not find a steady flow either, the library does not start and tells you up to which speed
   or viscosity one can be found.
 - Flows that change with time, and heating over time on a shape from a CSV file.
-
-- 3D flows with sharp edges and few points in the file. Where a moving lid meets a wall at rest, the error stays above 5% (see the table).
+- 3D flows with sharp edges and few points in the file. Where a moving lid meets a wall at rest, the error of the pressure stays above 5% (see the table).
   In 3D the library does not check whether a small push would make the flow swing; above a Reynolds number of about 100 it says so.
+- Heat in thin 3D parts with a strong heat flux on a small spot: a few percent (see the table).
+
+### What was checked for heat in solids
+
+`normal` mode, error of the temperature in percent, one calculation each. From version 0.13.0 solids are trained like flows,
+with a balance of heat in small cells and Newton steps:
+
+| Case | 0.13.0 | 0.12.0 |
+| --- | --- | --- |
+| Flat part, the template | 0.1 | 0.4 |
+| Heat in a channel with a given velocity, the template | 0.2 | 1.5 |
+| 3D part, the template | 0.6 | 0.6 |
+| Thin 3D plate with three channels at given temperatures | 1.4 | 9.4 |
+| The same with a strong heat flux on a small spot | 3.5 | 80 |
+| Flat plate with nine holes in the form of letters | 2.7 | 76 |
+
+A calculation takes 2 to 4 times longer than before. Between two groups with different given temperatures the temperature now
+changes evenly from one point to the next; before, the reference calculation took that short piece of the outline as insulated.
+
 ### What was checked for flows
 
-`normal` mode, different viscosities and speeds, error of velocity / pressure / temperature in percent. Version 0.9.0 was computed
+`normal` mode, different viscosities and speeds, error of velocity / pressure / temperature in percent. The flow is computed as in
+0.10.0, only the temperature has changed since then. Version 0.9.0 was computed
 at the same places of the same shapes; a dash means that it was not run for comparison or that the example had no temperature.
 
-| Case | Re | 0.10.0 | 0.9.0 |
+| Case | Re | 0.13.0 | 0.9.0 |
 | --- | --- | --- | --- |
 | Thin wing | 22 | 0.3 / 4.8 / – | 1.1 / 5.3 / – |
 | Thin wing, viscosity 5 times lower | 112 | 0.5 / 4.0 / – | – |
-| Tilted thin plate | 55 | 0.8 / 2.7 / 1.6 | 3.7 / 4.4 / 167 |
-| Square bar | 54 | 1.2 / 2.2 / 1.9 | 6.0 / 8.5 / 20 |
-| Two cylinders one behind the other | 51 | 0.3 / 0.6 / 0.6 | 0.3 / 0.5 / 3.2 |
+| Tilted thin plate | 55 | 0.8 / 2.7 / 1.0 | 3.7 / 4.4 / 167 |
+| Square bar | 54 | 1.2 / 2.2 / 1.7 | 6.0 / 8.5 / 20 |
+| Two cylinders one behind the other | 51 | 0.3 / 0.6 / 0.5 | 0.3 / 0.5 / 3.2 |
 | Bank of several tubes | 45 | 1.3 / 1.3 / 1.8 | 8.4 / 15 / 152 |
 | Narrow gap in a partition | 20 | 2.2 / 1.8 / 1.9 | – |
-| Bend of a channel | 76 | 0.8 / 1.7 / 1.8 | 0.6 / 2.0 / 8.8 |
-| Step | 112 | 0.3 / 1.2 / 2.4 | 1.0 / 4.7 / 12 |
+| Bend of a channel | 76 | 0.8 / 1.7 / 1.2 | 0.6 / 2.0 / 8.8 |
+| Step | 112 | 0.3 / 1.2 / 1.0 | 1.0 / 4.7 / 12 |
 | Tee, two outlets | 40 | 0.4 / 1.5 / 1.4 | 2.4 / 3.7 / 14 |
 | Mixing of two streams, two inlets | 39 | 0.5 / 0.6 / 0.3 | the file could not be read |
 | Contraction (nozzle) | 39 | 0.2 / 0.2 / 0.6 | 0.1 / 0.1 / 6.3 |
 | Moving wall | 40 | 0.0 / 0.1 / 0.0 | – |
 | Box with a moving lid | 50 | 1.5 / 1.0 / 1.2 | – |
-| Water, 10 mm channel with a hot pipe | 105 | 0.3 / 0.6 / 4.5 | 0.4 / 0.7 / 24 |
-| Air, 10 cm channel with a bar | 249 | 0.8 / 2.3 / 1.9 | 1.4 / 3.7 / 24 |
-| Only the outline in the file, no points inside | 53 | 0.6 / 1.4 / 1.7 | – |
+| Water, 10 mm channel with a hot pipe | 105 | 0.3 / 0.6 / 3.0 | 0.4 / 0.7 / 24 |
+| Air, 10 cm channel with a bar | 249 | 0.8 / 2.3 / 1.8 | 1.4 / 3.7 / 24 |
+| Only the outline in the file, no points inside | 53 | 0.6 / 1.4 / 1.6 | – |
 
 Faster, flow only: the step at Re 450 0.3 / 2.0; the bend at Re 306 1.2 / 3.0; the wing at Re 337 1.1 / 5.3; the box with a lid
 at Re 400 1.8 / 1.5, at Re 600 2.1 / 1.4, at Re 1000 3.9 / 5.3 (where the reference calculation itself is already rough).
-3D shapes, version 0.11.0, `normal` mode. In the faster flow around the ball the reference calculation itself may be off by about 4%:
+3D shapes, version 0.13.0, `normal` mode:
 
 | Case | Re | Velocity / pressure / temperature |
 | --- | --- | --- |
@@ -397,8 +413,12 @@ at Re 400 1.8 / 1.5, at Re 600 2.1 / 1.4, at Re 1000 3.9 / 5.3 (where the refere
 | Cube in the middle of a channel | 11 | 3.2 / 2.7 / – |
 | Cube on the floor of a channel | 19 | 2.7 / 4.5 / – |
 | Hot ball in a channel (the ready example) | 11 | 1.4 / 1.9 / 1.3 |
-| The same, viscosity and conductivity 10 times lower | 113 | 3.6 / 6.5 / 8.5 |
-| Cube-shaped box with a moving lid | 10 | 6.4 / 9.8 / – |
+| The same, viscosity and conductivity 10 times lower | 113 | 2.2 / 5.1 / 4.1 |
+| Cube-shaped box with a moving lid | 10 | 4.8 / 9.1 / – |
+
+In 0.12.0 the faster ball had 3.6 / 6.5 / 8.5 and the box 6.4 / 9.8. For these two the reference calculation itself is not exact, so we also
+compared them with a finer one: around the ball the reference velocity is off by 0.4% and the pressure by 3%; for the box the errors
+against the finer calculation are 3.4 / 6.9 (5.3 / 7.1 in 0.12.0).
 
 Each case was computed once. In `fast` mode the errors are several times larger: it is fine for a trial, not for conclusions.
 
@@ -414,8 +434,8 @@ Python 3.10 or newer is needed. Tests: `pip install -e ".[dev]"`, then `pytest`.
 ## How it works
 
 A classic PINN: a multilayer network whose weights are all trained
-(first with Adam, then L-BFGS, and with Newton steps for a flow) so that the equation holds at random points of the domain.
-For a flow the random points are joined into small cells, and the network learns to balance the forces and the heat in them: what enters a cell
+(with Newton steps on a shape from a CSV file, else with Adam and then L-BFGS) so that the equation holds at random points of the domain.
+On a shape from a file the random points are joined into small cells, and the network learns to balance the heat and the forces in them: what enters a cell
 must also leave it. At sharp edges this is more reliable than looking at the equation in single points, where its terms grow without limit.
 In 3D the network also gets a hint: how close a place is to a body in the flow or to a sharp edge.
 

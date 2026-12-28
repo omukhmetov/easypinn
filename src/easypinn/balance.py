@@ -67,14 +67,15 @@ class Alike(Part):
 class Cells:
     """Triangles or tetrahedra between the outline of a shape and the given places inside it."""
 
-    def __init__(self, shape, places):
+    def __init__(self, shape, places, between=()):
+        """between: further places on the outline."""
         border = np.unique(shape.faces)
         places = places[~shape.hugs(places)]
-        nodes = np.vstack([shape.nodes[border], places])
+        nodes = np.vstack([shape.nodes[border], *([between] if len(between) else []), places])
         corners = shape.dimensions + 1
         cells = Delaunay(nodes).simplices
         size = mesh.measures(nodes, cells)
-        good = (size > 1e-6 * np.median(size)) & shape.fills(nodes, cells, np.arange(len(nodes)) < len(border))
+        good = (size > 1e-6 * np.median(size)) & shape.fills(nodes, cells, np.arange(len(nodes)) < len(border) + len(between))
         self.nodes, self.cells, self.size = nodes, cells[good], size[good]
         self.border = len(border)  # these nodes come first
         self.numbers = np.full(len(shape.nodes), -1)

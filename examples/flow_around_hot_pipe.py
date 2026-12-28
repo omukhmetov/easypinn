@@ -18,7 +18,7 @@ problem = FlowShape(
 problem.check()
 
 # Settings go to both networks; heat={...} changes them for the temperature only.
-result = problem.solve(neurons=32, lbfgs_steps=1800, heat={"lbfgs_steps": 2500})
+result = problem.solve(neurons=32, newton_steps=100, heat={"newton_steps": 60})
 result.plot()
 print(result.at(x=2, y=0.5))
 result.save_csv("answer.csv")

@@ -5,6 +5,7 @@ fluid is neither made nor lost inside, whatever the weights are.
 """
 
 import math
+from dataclasses import replace
 
 import numpy as np
 import torch
@@ -13,12 +14,13 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 from . import mesh
+from .begin import LEAN, begin_solid
 from .balance import Balance, Cells, Part
-from .flow import _FAST, _LEAN, _LEVEL, _LOOSE, FlowShape, _HeatInFlow, _tensor, _values
+from .flow import _FAST, _LEVEL, _LOOSE, QUICK, FlowShape, _HeatInFlow, _tensor, _values
 from .inputs import DTYPE, field
 from .messages import fail, text
 from .solid_fluid import solve_solid_flow, solve_solid_heat
-from .training import SOLID_FLOW_QUALITY, SOLID_HEAT_QUALITY
+from .training import SOLID_FLOW_QUALITY
 
 _PAIRS = ((0, 1), (0, 2), (1, 2))  # sides of a triangle, in the order of mesh.middles()
 _AXES = ((0, 0), (0, 1), (0, 2), (1, 1), (1, 2), (2, 2))  # order of the second derivatives
@@ -27,10 +29,20 @@ _AXES = ((0, 0), (0, 1), (0, 2), (1, 1), (1, 2), (2, 2))  # order of the second 
 _SPOTS = np.full((3, 3), 1 / 6) + np.eye(3) / 2
 _CURVED = np.concatenate([_SPOTS * (2 * _SPOTS - 1), np.stack([4 * _SPOTS[:, i] * _SPOTS[:, j] for i, j in _PAIRS], 1)], 1)
 
+# The same for twelve places, three on each quarter of the triangle.
+_QUARTERS = np.array([
+    [[1, 0, 0], [0.5, 0.5, 0], [0.5, 0, 0.5]], [[0, 1, 0], [0.5, 0.5, 0], [0, 0.5, 0.5]],
+    [[0, 0, 1], [0.5, 0, 0.5], [0, 0.5, 0.5]], [[0.5, 0.5, 0], [0.5, 0, 0.5], [0, 0.5, 0.5]],
+])
+_MORE_SPOTS = (_SPOTS @ _QUARTERS).reshape(-1, 3)
+_MORE_CURVED = np.concatenate(
+    [_MORE_SPOTS * (2 * _MORE_SPOTS - 1), np.stack([4 * _MORE_SPOTS[:, i] * _MORE_SPOTS[:, j] for i, j in _PAIRS], 1)], 1)
+
 # How much the balance of forces and the fluid that gets through the outline count.
 _BALANCE, _PASSES = 7.2, 20.0
 _MOVES = 10 / 3  # how much more the speed on the outline counts here than in a flat shape
 _CHARGES = 400  # most points that stand for the bodies in the flow
+_LEVELS = 2000  # most points of the outline whose speeds are given to the network
 _REFINED = 120000  # most cells for the finer of the two classical answers
 _UNSTEADY = 100  # Reynolds number from which a flow around a body may start to swing
 
@@ -102,6 +114,19 @@ class _Charged:
         return 2 * one.sum(1)[:, None] - 1, 2 * torch.stack(slopes)[..., None]
 
 
+class _Leveled(_Charged):
+    """One more input for the network: it has the given values at the given places and is smooth elsewhere."""
+
+    def __init__(self, shape, nodes, values, extent):
+        self._blur = (0.7 * np.median(cKDTree(nodes).query(nodes, k=2)[0][:, 1])) ** 2
+        table = (((nodes[:, None] - nodes) ** 2).sum(2) + self._blur) ** -0.5
+        square = table.T @ table
+        square += 1e-8 * np.trace(square) / len(table) * np.eye(len(table))
+        self._charges = _tensor(np.linalg.solve(square, table.T @ values))
+        self._nodes, self._low, self._extent = _tensor(nodes), _tensor(shape.nodes.min(0)), _tensor(extent)
+        self._seen = []
+
+
 class _Passes(Part):
     """How much fluid gets through the outline around each of its points where the speed is given.
 
@@ -131,35 +156,12 @@ class _Passes(Part):
         return (self._sums if numbers.dtype == DTYPE else self._rough) @ numbers
 
 
-def _begin(network, shape, close):
-    """Every neuron of the first layer bends at a random point, many of them where a closer look is needed."""
-    layer, low, middle = network.layers[0], shape.nodes.min(0), np.ptp(shape.nodes, axis=0) / 2
-    count = layer.out_features
-    used = np.unique(shape.cells)
-    near = cKDTree(shape.nodes[used]).query(shape.nodes[used], k=7)[0][:, 1:].mean(1)
-    chance = torch.rand(2, count, dtype=DTYPE).numpy()
-    way = torch.randn(count, 3, dtype=DTYPE).numpy()
-    way /= np.linalg.norm(way, axis=1)[:, None]
-    at = (chance[0] * len(used)).astype(int)
-    if len(close):
-        some = int(_LEAN * count)
-        at[:some] = np.searchsorted(used, close[(chance[0, :some] * len(close)).astype(int)])
-    size = np.exp(np.log(2 * near[at]) * (1 - chance[1]) + np.log(shape.size / 2) * chance[1])
-    slope = way / size[:, None]
-    with torch.no_grad():
-        layer.weight.zero_()
-        layer.weight[:, :3] = _tensor(slope * middle) / network.stretch[:3]
-        layer.bias.copy_(_tensor((slope * (low + middle - shape.nodes[used[at]])).sum(1)))
-
-
 class _HeatInSolidFlow(_HeatInFlow):
     """The same for a solid shape."""
 
-    _quality = SOLID_HEAT_QUALITY
-
     def _begin(self, network):
         network.more = self._inputs
-        _begin(network, self.geometry, self._close)
+        begin_solid(network, self.geometry, self._close)
 
     def _reference(self):
         """Classical answer on the cells of the flow's own check, as exact as that one."""
@@ -222,14 +224,29 @@ class SolidFlow(FlowShape):
         if body.any():
             places = np.concatenate([shape.nodes[close], shape.nodes[shape.faces[body]].mean(1)])
             inputs.append(_Charged(shape, places, self._extent))
-        self._edges = self._find_edges()
+        self._edges, self._jumps = self._find_edges()
         if len(self._edges):
             _, first = np.unique(np.round(self._edges[:, :3] / shape.size, 9), axis=0, return_index=True)
             inputs.append(_Charged(shape, self._edges[first, :3], self._extent))
             used = np.unique(shape.cells)
             close = np.union1d(close, used[cKDTree(shape.nodes[used]).query(self._edges[:, :3])[1]])
+        if len(self._jumps):  # the network cannot find a jump of the speed on the outline by itself
+            nodes, first = np.unique(shape.faces[self._held], return_index=True)
+            speeds = np.linalg.norm(self._edge_values[:3].transpose(1, 0, 2).reshape(-1, 3)[first], axis=1) / self._speed
+            some = np.arange(len(nodes))
+            if len(nodes) > _LEVELS:
+                near = np.argsort(cKDTree(self._jumps).query(shape.nodes[nodes])[0])
+                rest = np.random.default_rng(0).permutation(near[_LEVELS // 2 :])
+                some = np.concatenate([near[: _LEVELS // 2], rest[: _LEVELS // 2]])
+            inputs.append(_Leveled(shape, shape.nodes[nodes[some]], speeds[some], self._extent))
         self._inputs, self._close = _Inputs(inputs) if inputs else None, close
         self._waviness = (*self._waviness, *[1.0] * len(inputs))
+
+    def _read_settings(self, quality, network_settings):
+        settings, extra = super()._read_settings(quality, network_settings)
+        if self.reynolds > QUICK and "newton_steps" not in network_settings:
+            settings = replace(settings, newton_steps=2 * settings.newton_steps)  # a wake takes longer to learn
+        return settings, extra
 
     def _hold(self, motion):
         """Give every face of the outline to a group and find the velocity at its corners and side middles."""
@@ -324,7 +341,7 @@ class SolidFlow(FlowShape):
 
     def _begin(self, network):
         self._network, network.more = network, self._inputs
-        _begin(network, self._shape, self._close)
+        begin_solid(network, self._shape, self._close)
 
     def _heat_problem(self, velocity):
         problem = super()._heat_problem(velocity)
@@ -339,9 +356,9 @@ class SolidFlow(FlowShape):
         change = torch.stack([part for row in slopes for part in row]).norm(dim=0).numpy()
         return change * mesh.measures(shape.nodes, shape.cells)
 
-    def _make_residual(self, *unit, outline_weight, placing):
+    def _make_residual(self, *unit, outline_weight, equation_weight, passes_weight, outlet_weight, placing):
         shape, width = self._shape, self._width
-        placing.lean(self._shear(), _LEAN)
+        placing.lean(self._shear(), LEAN)
         cells = Cells(shape, placing.spread(*unit[:3]))
         spots = torch.stack(self._to_unit(*_tensor(cells.places.T)))
         area = mesh.face_sizes(shape.nodes, shape.faces)
@@ -355,7 +372,7 @@ class SolidFlow(FlowShape):
         inertia = self.density * self._speed**2 / self._force
         friction = self.viscosity * self._speed / width / self._force
         press = self._pressure / self._force
-        strength = _BALANCE / math.sqrt(friction) * (1 + self.reynolds / _FAST)
+        strength = equation_weight * _BALANCE / math.sqrt(friction) * (1 + self.reynolds / _FAST)
         at_once = cells.at_once
 
         def forces(network, share, piece):
@@ -367,35 +384,55 @@ class SolidFlow(FlowShape):
             ]).unflatten(1, (-1, at_once)).mean(2)
 
         balance = Balance(forces, "forces", cells, np.arange(cells.border), width, strength, ((0, 1, 2), (1, 3, 4), (2, 4, 5)))
-        held, outward, weight = on(self._held)
+        held, outward, _ = on(self._held)
         wanted = _tensor((_CURVED @ self._edge_values.transpose(1, 0, 2)).reshape(-1, 3).T) / self._speed
+        seen, moving, weight = self._outline_places(area)
 
         def moves(network, share, piece):
-            return outline_weight * _MOVES * (torch.stack(self._ask(network, held)[0]) - wanted) * weight
+            return outline_weight * _MOVES * (torch.stack(self._ask(network, seen)[0]) - moving) * weight
 
         def passes(network, share, piece):
             return ((torch.stack(self._ask(network, held)[0]) - wanted) * outward).sum(0)[None]
 
         parts = [balance, Part(moves, "outline", outline_weight * _MOVES),
-                 _Passes(passes, shape, self._held, _PASSES * outline_weight, width * math.sqrt(area.sum()))]
+                 _Passes(passes, shape, self._held, _PASSES * outline_weight * passes_weight, width * math.sqrt(area.sum()))]
         if len(self._open):
             free, normal, count = on(self._open)
+            leaving = outline_weight * _MOVES * outlet_weight
 
             def leaves(network, share, piece):
                 """Where the fluid leaves, nothing pushes or drags it from outside."""
                 _, du, p = self._ask(network, free)
-                return outline_weight * _MOVES * count * torch.stack([
+                return leaving * count * torch.stack([
                     friction * sum(du[a][b] * normal[b] for b in range(3)) - press * p * normal[a] for a in range(3)
                 ])
 
-            parts.append(Part(leaves, "leaves", outline_weight * _MOVES))
+            parts.append(Part(leaves, "leaves", leaving))
         else:
             parts.append(Part(lambda network, share, piece: press * self._ask(network, spots[:, :1])[2][None]))
         return parts
 
+    def _outline_places(self, area):
+        """Where the speed is given, the speed there and how much each place counts: more places near its jumps."""
+        shape, faces = self._shape, self._shape.faces[self._held]
+        near = np.zeros(len(faces), bool)
+        if len(self._jumps):
+            away, _ = cKDTree(self._jumps).query(shape.nodes[faces].mean(1))
+            near = away < 1.5 * np.sqrt(2 * area[self._held])
+        places, speeds, weights = [], [], []
+        for chosen, shares, curved in ((near, _MORE_SPOTS, _MORE_CURVED), (~near, _SPOTS, _CURVED)):
+            places.append((shares @ shape.nodes[faces[chosen]]).reshape(-1, 3))
+            speeds.append((curved @ self._edge_values[:, chosen].transpose(1, 0, 2)).reshape(-1, 3))
+            weights.append(np.sqrt(np.repeat(area[self._held][chosen], len(shares)) / len(shares) / area.sum()))
+        places, speeds, weights = (np.concatenate(part) for part in (places, speeds, weights))
+        return torch.stack(self._to_unit(*_tensor(places.T))), _tensor(speeds.T) / self._speed, _tensor(weights)
+
     def _find_edges(self):
-        """Places along the edges that stick into the fluid or where the speed jumps, and the length of each edge."""
-        shape, sharp = self._shape, []
+        """Places along the edges that stick into the fluid or where the speed jumps, and the length of each edge.
+
+        And the places of the jumps alone.
+        """
+        shape, sharp, jumps = self._shape, [], []
         row = np.full(len(shape.faces), -1)
         row[self._held] = np.arange(len(self._held))
         beside = {}
@@ -414,8 +451,10 @@ class SolidFlow(FlowShape):
             if turn > math.pi / 4 and not is_corner or jump:
                 ends = shape.nodes[list(side)]
                 length = np.linalg.norm(ends[1] - ends[0])
-                sharp += [(*(ends[0] + part * (ends[1] - ends[0])), length) for part in (0, 0.5, 1)]
-        return np.array(sharp).reshape(-1, 4)
+                along = [(*(ends[0] + part * (ends[1] - ends[0])), length) for part in (0, 0.5, 1)]
+                sharp += along
+                jumps += along if jump else []
+        return np.array(sharp).reshape(-1, 4), np.array(jumps).reshape(-1, 4)[:, :3]
 
     def _near_edges(self, places):
         """Which places are next to such an edge."""

@@ -252,8 +252,8 @@ _TEXTS = {
         "ru": 'Группе "{group}" нужно одно условие для тепла: temperature, flux или insulated.',
     },
     "heat_settings": {
-        "en": 'heat must look like {{"neurons": 40, "lbfgs_steps": 3000}}.',
-        "ru": 'heat пишется так: {{"neurons": 40, "lbfgs_steps": 3000}}.',
+        "en": 'heat must look like {{"neurons": 40, "newton_steps": 100}}.',
+        "ru": 'heat пишется так: {{"neurons": 40, "newton_steps": 100}}.',
     },
     "not_steady": {
         "en": "The reference solver found no steady flow (Reynolds number {value}). Such a fast flow usually keeps "

@@ -6,6 +6,7 @@ matplotlib.use("Agg")
 
 import numpy as np
 import pytest
+import torch
 from test_solid import cube, save
 
 from easypinn import EasyPinnError, Flux, PoissonShape, make_channel_template
@@ -60,6 +61,19 @@ def test_cold_inlet_hot_walls_and_setting_the_weight(channel, tmp_path):
     result = problem.solve(quality="fast", quiet=True, outline_weight=40)
     assert result.error < 0.05
     assert 20 < result.at(x=0.3, y=0) < result.at(x=2, y=0) < 100
+
+
+def test_change_between_two_groups_is_known_exactly(channel, tmp_path):
+    problem = PoissonShape(channel, tmp_path / "conditions.csv", velocity=("5*(1-4*y^2)", 0))
+    x = torch.tensor([0, 0, 0.05, 0.1, 1.5], dtype=torch.float64)
+    y = torch.tensor([-0.5, 0.2, -0.5, -0.5, -0.5], dtype=torch.float64)
+    values = problem._sharp(x, y)[0]
+    assert torch.allclose((values - values[0])[:2], torch.zeros(2, dtype=torch.float64), atol=1e-3)  # the inlet stays cold
+    assert float(values[2] - values[0]) == pytest.approx(float(values[3] - values[0]) / 2, rel=1e-3)
+    step = 1e-5
+    inside = torch.tensor([0.04], dtype=torch.float64), torch.tensor([-0.46], dtype=torch.float64)
+    slope = (problem._sharp(inside[0] + step, inside[1])[0] - problem._sharp(inside[0] - step, inside[1])[0]) / (2 * step)
+    assert problem._sharp(*inside)[1][0].item() == pytest.approx(slope.item(), rel=1e-5)
 
 
 def test_fast_flow_is_reported(channel, tmp_path):

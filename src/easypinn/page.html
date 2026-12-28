@@ -229,6 +229,7 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; overf
         <h3 id="network_title"></h3>
         <div class="fields" id="stopping"></div>
         <div class="fields" id="network"></div>
+        <p class="note" data-t="weights_note" style="margin-top:.6rem"></p>
         <div id="second"><h3 data-t="second_network"></h3><p class="note" data-t="second_note"></p><div class="fields" id="heat_stopping"></div><div class="fields" id="heat_network"></div></div>
       </div>
     </details>
@@ -324,7 +325,7 @@ const WORDS = {
     quality: "Точность", fast: "для пробы", normal: "обычная", high: "высокая, дольше",
     network: "Нейросеть", flow_network: "Нейросеть для течения (и для температуры, если ниже пусто)", second_network: "Отдельно для температуры", second_note: "Заполните, если второй сети нужны другие настройки.",
     layers: "Скрытых слоёв", neurons: "Нейронов в слое", points: "Точек обучения", adam_steps: "Шагов Adam", lbfgs_steps: "Шагов L-BFGS", newton_steps: "Шагов Ньютона", learning_rate: "Скорость обучения Adam",
-    activation: "Функция активации", outline_weight: "Вес условий на границе", seed: "Номер попытки", as_usual: "обычная",
+    activation: "Функция активации", outline_weight: "Вес условий на границе", equation_weight: "Вес уравнения, ×", passes_weight: "Вес расхода через границу, ×", outlet_weight: "Вес условия на выходе, ×", weights_note: "Веса показывают, какие ошибки обучение исправляет в первую очередь. Со знаком ×: во сколько раз больше обычного, 1 ничего не меняет. Меняйте понемногу, в 2–3 раза, и сравнивайте ошибку: слишком большой или маленький вес портит ответ.", seed: "Номер попытки", as_usual: "обычная",
     go: "Рассчитать", empty: "Здесь появится ваша форма",
     stop: "Остановить", stopped: "Расчёт остановлен", stopping: "Останавливаю",
     working: (n, of, p) => (of > 1 ? (n == 1 ? "Считаю течение" : "Считаю температуру") : "Считаю") + `: ${p}%`, checking: "Проверяю ответ обычным методом",
@@ -385,7 +386,7 @@ const WORDS = {
     quality: "Accuracy", fast: "quick try", normal: "usual", high: "high, slower",
     network: "Neural network", flow_network: "Network for the flow (and for the temperature, if left empty below)", second_network: "For the temperature only", second_note: "Fill in if the second network needs other settings.",
     layers: "Hidden layers", neurons: "Neurons in a layer", points: "Training points", adam_steps: "Adam steps", lbfgs_steps: "L-BFGS steps", newton_steps: "Newton steps", learning_rate: "Adam learning rate",
-    activation: "Activation", outline_weight: "Weight of the outline conditions", seed: "Attempt number", as_usual: "usual",
+    activation: "Activation", outline_weight: "Weight of the outline conditions", equation_weight: "Weight of the equation, ×", passes_weight: "Weight of the fluid through the outline, ×", outlet_weight: "Weight of the outlet condition, ×", weights_note: "The weights tell training which misses to repair first. With the sign ×: how many times the usual, 1 changes nothing. Change them a little, 2 or 3 times, and compare the error: a weight that is far too large or small spoils the answer.", seed: "Attempt number", as_usual: "usual",
     go: "Calculate", empty: "Your shape will appear here",
     stop: "Stop", stopped: "Calculation stopped", stopping: "Stopping",
     working: (n, of, p) => (of > 1 ? (n == 1 ? "Computing the flow" : "Computing the temperature") : "Computing") + `: ${p}%`, checking: "Checking the answer with a classical method",
@@ -410,10 +411,12 @@ const WORDS = {
 const $ = id => document.getElementById(id);
 const COLORS = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b", "#e377c2", "#7f7f7f", "#bcbd22", "#17becf"];
 const FIELDS = { solid: ["conductivity", "source"], carried: ["conductivity", "density", "heat_capacity", "source"], flow: ["viscosity", "density", "conductivity", "heat_capacity"] };
-const HEAT_NETWORK = ["layers", "neurons", "newton_steps", "points", "adam_steps", "lbfgs_steps", "learning_rate", "activation", "outline_weight"];
-const NETWORK = ["layers", "neurons", "adam_steps", "lbfgs_steps", "learning_rate", "activation", "outline_weight"];
-const usualFor = kind => START.usual[(task == "flow" && shape?.axes.length == 3 ? "solid_" : "") + kind + "quality"][$("quality").value];
-const shown = () => task == "flow" ? ["layers", "neurons", "newton_steps", ...NETWORK.slice(2)] : NETWORK;
+const HEAT_NETWORK = ["layers", "neurons", "newton_steps", "points", "adam_steps", "lbfgs_steps", "learning_rate", "activation", "outline_weight", "equation_weight"];
+const NETWORK = ["layers", "neurons", "adam_steps", "lbfgs_steps", "learning_rate", "activation", "outline_weight", "equation_weight"];
+const seeking = () => !!sensors && task != "flow";  // a number is looked for from the sensors
+const usualFor = kind => START.usual[(kind && shape?.axes.length == 3 ? "solid_" : "") + kind + "quality"][$("quality").value];
+const usualKind = () => task == "flow" ? "flow_" : seeking() ? "" : "heat_";
+const shown = () => seeking() ? NETWORK : ["layers", "neurons", "newton_steps", ...NETWORK.slice(2), ...(task == "flow" ? ["passes_weight", "outlet_weight"] : [])];
 const MOTION = () => ["wall", "speed", "outlet", ...shape.axes.map(axis => "velocity_" + axis)], HEAT = ["temperature", "flux", "insulated"];
 const SILENT = ["wall", "outlet", "insulated", "in_file", ""];
 let language = (localStorage.getItem("easypinn-language") || (navigator.language.startsWith("ru") ? "ru" : "en"));
@@ -462,7 +465,7 @@ function show(next = mode) {
   if (!shape) return;
   if (mode == "convergence") { picture++; $("picture").hidden = $("empty").hidden = true; drawCurves(); }
   if (mode == "shape") setPicture("/shape.png", { shape: shape.shape }, T("p_shape"));
-  if (mode == "points") setPicture("/places.png", { shape: shape.shape, task, quality: $("quality").value, count: net.points || "", seed: net.seed || "", placing: JSON.stringify(placed()) }, T("p_points"));
+  if (mode == "points") setPicture("/places.png", { shape: shape.shape, task, sensors: seeking() ? "1" : "", quality: $("quality").value, count: net.points || "", seed: net.seed || "", placing: JSON.stringify(placed()) }, T("p_points"));
   if (result) showResult();
 }
 let soon = 0;
@@ -480,7 +483,7 @@ const PATTERNS = {  // small drawings of a wall with a round body in it
   walls: [[6,5],[17,4],[29,6],[40,4],[53,5],[66,4],[78,6],[91,4],[104,5],[116,4],[6,53],[18,54],[31,52],[44,54],[57,53],[70,54],[83,52],[96,54],[115,53],[60,15],[71,20],[75,30],[71,40],[60,45],[49,40],[45,30],[49,20],[25,28],[98,31],[9,20],[112,40]]
 };
 function drawPlacing() {
-  const usual = usualFor(task == "flow" ? "flow_" : "");
+  const usual = usualFor(usualKind());
   $("count").value = net.points || ""; $("count").placeholder = usual.points;
   $("patterns").replaceChildren(...Object.entries(PATTERNS).map(([name, dots]) => {
     const label = el("label", {}, el("input", { type: "radio", name: "layout", value: name, checked: name == placing.layout, onchange: () => { placing.layout = name; drawPlacing(); $("patterns").querySelector(":checked").focus(); redrawPoints(); } }));
@@ -557,22 +560,21 @@ function drawTask() {
   drawNetwork(); drawRows(); drawPlacing(); drawSummaries();
 }
 function drawNetwork() {
-  const usual = START.usual.quality[$("quality").value];
   const fill = (place, store, weights, names, usual) => place.replaceChildren(...names.map(name => {
     const words = el("span", { textContent: T(name) });
     if (name == "activation") return el("label", {}, words, el("select", { onchange() { store[name] = this.value; touched(); } },
       option("", `${T("as_usual")} (${usual.activation})`, !store[name]), ...["tanh", "sin", "swish"].map(a => option(a, a, store[name] == a))));
-    const before = name == "outline_weight" ? START.usual.outline_weight[weights] : name == "sensor_weight" ? START.usual.sensor_weight : name == "seed" ? 0 : usual[name];
+    const before = name == "outline_weight" ? START.usual.outline_weight[weights] : name == "sensor_weight" ? START.usual.sensor_weight : name == "seed" ? 0 : name.endsWith("_weight") ? 1 : usual[name];
     return el("label", {}, words, el("input", { type: "text", inputMode: "decimal", placeholder: before, value: store[name] || "", oninput() { store[name] = this.value; touched(); } }));
   }));
-  fill($("network"), net, task, [...shown(), ...(sensors && task != "flow" ? ["sensor_weight"] : []), "seed"], usualFor(task == "flow" ? "flow_" : ""));
+  fill($("network"), net, seeking() ? "sensors" : task, [...shown(), ...(seeking() ? ["sensor_weight"] : []), "seed"], usualFor(usualKind()));
   drawStopping($("stopping"), net, "stop_steps"); drawStopping($("heat_stopping"), heatNet, "stop_as_first");
   const warm = usualFor("heat_");
   fill($("heat_network"), heatNet, "heat", HEAT_NETWORK, warm);
   // What is typed for the first network is the usual value for the second one.
   const inherit = () => [...$("heat_network").querySelectorAll("input")].forEach((box, i) => {
     const name = HEAT_NETWORK.filter(n => n != "activation")[i];
-    box.placeholder = name == "outline_weight" ? START.usual.outline_weight.heat : name == "newton_steps" ? warm[name] : net[name]?.trim() || warm[name];
+    box.placeholder = name == "outline_weight" ? START.usual.outline_weight.heat : name == "equation_weight" ? 1 : name == "newton_steps" ? warm[name] : net[name]?.trim() || warm[name];
   });
   const list = $("heat_network").querySelector("select");
   const inheritAll = () => { inherit(); list.options[0].textContent = `${T("as_usual")} (${net.activation || warm.activation})`; };
@@ -776,7 +778,7 @@ function drawOutcome() {
   const r = answered.report, words = r.found ? [T("found_more", r.found)] : [], facts = [], parts = Object.entries(r.errors);
   $("verdict").textContent = T(r.status); $("verdict").className = "verdict " + r.status;
   $("found_words").textContent = r.found ? T("found", r.found) : "";
-  $("verdict_words").textContent = [...words, T("w_" + r.status, percent(r.error), answered.task == "flow" ? T("newton") : "L-BFGS"), ...(answered.own && r.error > 0.01 ? [T("try_auto")] : [])].join(" ");
+  $("verdict_words").textContent = [...words, T("w_" + r.status, percent(r.error), answered.sensors ? "L-BFGS" : T("newton")), ...(answered.own && r.error > 0.01 ? [T("try_auto")] : [])].join(" ");
   if (answered.reynolds) facts.push(T("reynolds", short(+answered.reynolds.toPrecision(3))));
   const s = Math.round(r.seconds);
   facts.push(T("took", s < 90 ? `${Math.max(s, 1)} ${T("sec")}` : `${Math.round(s / 60)} ${T("min")}`));
@@ -880,7 +882,7 @@ $("form").onsubmit = async event => {
     }
     const { seed, sensor_weight } = net, settings = Object.fromEntries([...shown(), "points", "stop", "stop_value"].map(name => [name, net[name] || ""])), warm = task == "flow" && $("heat").checked;
     const order = { shape: shape.shape, task, fields: typed[task], conditions: rows, heat: warm, quality: $("quality").value, seed, sensors: unknown ? sensors.sensors : null, settings: unknown ? { ...settings, sensor_weight } : settings, heat_settings: heatNet, placing: placed() }, own = placed().layout != "auto" || !!placing.zone;
-    asked = { shape, task, heat: warm, own, wall: rows.findLast(row => row.type == "wall")?.group };
+    asked = { shape, task, heat: warm, own, sensors: !!unknown, wall: rows.findLast(row => row.type == "wall")?.group };
     busy(true);
     const begun = await send("/solve", {}, JSON.stringify(order));
     job = begun.job; Object.assign(asked, { job, reynolds: begun.reynolds });
@@ -940,7 +942,7 @@ function drawGraph(rows, lines, target, end, at, W, H, number) {
     out.append(make("text", { x: left - 7, y: Y(10 ** k) + 4, "text-anchor": "end" }, k >= -3 && k <= 3 ? String(10 ** k > 1 ? 10 ** k : +(10 ** k).toFixed(3)).replace(".", language == "ru" ? "," : ".") : "10" + (k < 0 ? "⁻" : "") + [...String(Math.abs(k))].map(d => up[d]).join("")));
   }
   const rough = end / Math.max(2, Math.floor(W / 90)), ten = 10 ** Math.floor(Math.log10(rough)), pace = Math.max(1, [1, 2, 5, 10].map(m => m * ten).find(m => m >= rough));
-  for (let step = 0; step <= end; step += pace) out.append(make("text", { x: X(step), y: bottom + 17, "text-anchor": "middle" }, step));
+  for (let step = 0; step <= end; step += pace) out.append(make("text", { x: X(step), y: bottom + 17, "text-anchor": right - X(step) < 4 * String(step).length - 4 ? "end" : "middle" }, step));
   out.append(make("text", { x: right, y: bottom + 32, "text-anchor": "end" }, T("c_step")));
   // Where one stage of the training ends and the next one begins.
   let free = -Infinity;

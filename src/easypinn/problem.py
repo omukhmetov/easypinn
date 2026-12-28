@@ -35,6 +35,7 @@ class Problem:
     _name = None  # how to call it in messages, if not by its type
     _quality = None  # usual settings, if not the common ones
     _unknowns = 0  # numbers to find from measurements
+    _rise = 0.5  # during this part of Newton's steps the movement of the fluid is switched on
     _begin = None  # sets the first weights of the network in a special way
     _found_error = 0.0  # how far the found number is from the classical estimate
 
@@ -50,6 +51,7 @@ class Problem:
         training as soon as the loss, or the largest residual, is that small; the
         steps are then the upper limit. plot_convergence() shows usual values. For shapes from CSV also
         outline_weight: how much more the conditions count than the equation;
+        equation_weight: multiplies the usual weight of the equation, 1 changes nothing;
         layout ("auto", "even", "grid", "walls"), near, zone and zone_share: how the
         points are placed, see show_points() and placing.py.
         """
@@ -57,7 +59,7 @@ class Problem:
         if not quiet:
             print(self._announce(settings), flush=True)
         network = train(partial(self._make_residual, **extra), settings, seed, self._waviness,
-                        unknowns=self._unknowns, begin=self._begin)
+                        unknowns=self._unknowns, begin=self._begin, rise=self._rise)
         self = self._settle(network)
 
         def function(*place):
