@@ -20,6 +20,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+import torch
+
 from .flow import FlowShape, read_flow_conditions
 from .geometry import Geometry
 from .history import write_histories
@@ -404,7 +406,7 @@ def _settings(given):
             if value != "steps":
                 out[f"stop_{value}"] = _number(f"stop_{value}", given.get("stop_value", ""))
             continue
-        if name == "activation":
+        if name in ("activation", "device"):
             out[name] = value
             continue
         found = _number(name, value)
@@ -436,7 +438,7 @@ def usual_settings():
             "solid_flow_quality": {name: asdict(settings) for name, settings in SOLID_FLOW_QUALITY.items()},
             "heat_quality": {name: asdict(settings) for name, settings in HEAT_QUALITY.items()},
             "solid_heat_quality": {name: asdict(settings) for name, settings in SOLID_HEAT_QUALITY.items()}, "outline_weight": weights,
-            "sensor_weight": SENSOR_WEIGHT}
+            "sensor_weight": SENSOR_WEIGHT, "card": torch.cuda.get_device_name() if torch.cuda.is_available() else ""}
 
 
 class _Handler(BaseHTTPRequestHandler):

@@ -47,7 +47,8 @@ class Problem:
         Anything about the network can be set by hand; the rest comes from quality:
         layers, neurons (in each layer), points (where the equation is checked),
         adam_steps, lbfgs_steps (0 switches that optimizer off), learning_rate,
-        activation ("tanh", "sin" or "swish"). stop_loss or stop_residual: end the
+        activation ("tanh", "sin" or "swish"). device: "cpu", or "gpu" to train on an NVIDIA
+        graphics card, for shapes from CSV without sensors. stop_loss or stop_residual: end the
         training as soon as the loss, or the largest residual, is that small; the
         steps are then the upper limit. plot_convergence() shows usual values. For shapes from CSV also
         outline_weight: how much more the conditions count than the equation;
@@ -89,6 +90,8 @@ class Problem:
         targets = {name: given[f"stop_{name}"] for name in ("loss", "residual") if given[f"stop_{name}"]}
         if targets:
             steps = text("until", steps=steps, targets=target_words(targets))
+        if settings.device == "gpu":
+            steps = text("on_card", steps=steps, card=torch.cuda.get_device_name())
         return text("solving", name=self._name or type(self).__name__, steps=steps, **given)
 
     def _settle(self, network):
@@ -99,7 +102,7 @@ class Problem:
         extra = {}
         for name, usual in self._extra_settings.items():
             extra[name] = number(name, network_settings.pop(name, usual), positive=True)
-        known = [item.name for item in fields(Settings) if self._quality or item.name != "newton_steps"] + list(extra) + list(self._more_settings)
+        known = [item.name for item in fields(Settings) if self._quality or item.name not in ("newton_steps", "device")] + list(extra) + list(self._more_settings)
         for name in network_settings:
             if name not in known:
                 fail("unknown_setting", name=name, known=", ".join(known))

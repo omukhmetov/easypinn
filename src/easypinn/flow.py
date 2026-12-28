@@ -13,7 +13,7 @@ from .begin import LEAN, begin_flat
 from .balance import AT_ONCE, Alike, Balance, Cells, Part
 from .fluid import solve_flow
 from .geometry import Geometry
-from .inputs import DTYPE, field, number, require_finite
+from .inputs import DTYPE, at_home, field, number, require_finite
 from .messages import fail, text
 from .problem import Problem
 from .result import FlowResult
@@ -411,7 +411,7 @@ class FlowShape(PointsInside, Problem):
         shape = self.geometry
         with torch.no_grad():
             places = self._to_unit(*_tensor(shape.nodes[shape.cells].mean(1).T))
-            bends = self._network.with_second_derivatives(*places)[1][2:, :, 0].numpy()
+            bends = self._network.with_second_derivatives(*places)[1][2:, :, 0].cpu().numpy()
         x, y = 1 / self._extent
         turns = np.stack([bends[0] * x * x, bends[1] * x * y, bends[1] * x * y, bends[2] * y * y])
         return np.linalg.norm(turns, axis=0) * mesh.measures(shape.nodes, shape.cells)
@@ -589,7 +589,7 @@ class FlowShape(PointsInside, Problem):
 
 
 def _part_of(flow, axis, *place):
-    return flow(*place)[axis]
+    return at_home(lambda *place: flow(*place)[axis], *place)
 
 
 def _values(name, function, places):

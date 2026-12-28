@@ -56,6 +56,7 @@ class Settings:
     newton_steps: int = 0
     stop_loss: float = None
     stop_residual: float = None
+    device: str = "cpu"
 
 
 QUALITY = {
@@ -100,6 +101,9 @@ def settings_for(quality, manual, usual=None):
             if value is not None or name == "learning_rate":
                 check_number(name, value, positive=True)
             continue
+        if name == "device":
+            find_device(value)
+            continue
         if name == "activation":
             if value not in ACTIVATIONS:
                 fail("activation", value=repr(value), known=", ".join(ACTIVATIONS))
@@ -111,6 +115,17 @@ def settings_for(quality, manual, usual=None):
     if settings.adam_steps + settings.lbfgs_steps + settings.newton_steps == 0:
         fail("no_steps")
     return settings
+
+
+def find_device(name):
+    """Where to compute: "cpu" is the processor, "gpu" an NVIDIA graphics card. Says what is missing if it is not there."""
+    if name == "cpu":
+        return torch.device("cpu")
+    if name != "gpu":
+        fail("device", value=repr(name))
+    if not torch.cuda.is_available():
+        fail("no_card_support" if torch.version.cuda is None else "no_card")
+    return torch.device("cuda")
 
 
 class Network(torch.nn.Module):
@@ -245,7 +260,8 @@ def derivatives(function, first, second):
 
 def sample(count, dimensions, seed):
     """Evenly spread random points strictly inside the unit square or cube."""
-    points = torch.quasirandom.SobolEngine(dimensions, scramble=True, seed=seed).draw(count, dtype=DTYPE)
+    with torch.device("cpu"):  # the same points wherever the training runs
+        points = torch.quasirandom.SobolEngine(dimensions, scramble=True, seed=seed).draw(count, dtype=DTYPE)
     return points.clamp(1e-6, 1 - 1e-6).unbind(1)
 
 
@@ -289,7 +305,9 @@ def train(make_residual, settings, seed, waviness=(1.0, 1.0), outputs=1, unknown
     from 0 to 1, says how much of the hard part of the equation to count.
 
     The training ends after the steps in settings, or earlier if stop_loss and
-    stop_residual are given and reached. network.history tells how it went.
+    stop_residual are given and reached. Points and first weights are the same on the
+    processor and on a graphics card, and the network returns to the processor at the
+    end. network.history tells how it went.
     """
     # The user's own torch random state stays untouched.
     with torch.random.fork_rng(devices=[]):
@@ -299,6 +317,21 @@ def train(make_residual, settings, seed, waviness=(1.0, 1.0), outputs=1, unknown
             begin(network)
     if unknowns:
         network.unknown = torch.nn.Parameter(torch.zeros(unknowns, dtype=DTYPE))
+    device = find_device(settings.device)
+    if device.type == "cpu":
+        _optimize(network, make_residual, settings, seed, waviness, rise)
+    else:
+        network.to(device)
+        try:
+            with device:  # new tensors are made there
+                _optimize(network, make_residual, settings, seed, waviness, rise)
+        except torch.cuda.OutOfMemoryError:
+            fail("card_memory")
+        network.to("cpu")
+    return network.requires_grad_(False)
+
+
+def _optimize(network, make_residual, settings, seed, waviness, rise):
     residual = make_residual(*sample(settings.points, len(waviness), seed))
     parameters = list(network.parameters())
     targets = {"loss": settings.stop_loss, "residual": settings.stop_residual}
@@ -357,7 +390,6 @@ def train(make_residual, settings, seed, waviness=(1.0, 1.0), outputs=1, unknown
                 settings.newton_steps, gentle, count, lambda *row: history.add(extra + done - 1, *row))
     if _watcher:
         _watcher(total, total, history)
-    return network.requires_grad_(False)
 
 
 def _mean_square(parts):

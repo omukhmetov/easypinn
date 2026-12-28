@@ -60,6 +60,9 @@ figure img { display: block; width: 100%; height: auto; border: 1px solid var(--
 .deep .two > div { display: grid; gap: 18px; } .deep .small, .deep figcaption { color: #cfe6e2; } #plate { width: 100%; aspect-ratio: 2 / 1.06; }
 dl { margin: 8px 0 0; display: grid; gap: 0; } dl div { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; border-top: 1px solid #4b8a87; padding: 8px 0; } dd { margin: 0; font: 600 30px/1.1 var(--head); font-variant-numeric: tabular-nums; } dl div:first-child dd { font-size: 52px; color: var(--sun); }
 
+#accuracy { padding-bottom: 0; }
+.times { display: grid; gap: 26px; margin-bottom: 28px; } .times > div { display: grid; grid-template-columns: 1fr 3.4fr; gap: 8px 40px; align-items: center; } .bars { display: grid; gap: 6px; } .bars div { display: grid; grid-template-columns: 110px minmax(0, 1fr); align-items: center; gap: 0 14px; font-size: 16px; position: relative; }
+.bars p { display: flex; align-items: center; gap: 12px; white-space: nowrap; } .bars i { width: calc((100% - 100px) * var(--x)); height: 24px; background: var(--act); } .bars .gpu i { background: #21918c; } .bars b { font-weight: 600; font-variant-numeric: tabular-nums; }
 .laws { margin: 0 0 32px; } .laws > div { display: grid; grid-template-columns: 1fr 2.1fr 1.3fr; gap: 10px 40px; align-items: center; padding: 26px 0; border-top: 1px solid var(--line); } .laws dt { font: 600 24px/1.2 "Barlow Semi Condensed", sans-serif; } .laws div dd, .laws div:first-child dd { margin: 0; font: 400 17px/1.55 Barlow, sans-serif; color: var(--ink); } .laws math { display: block math; width: fit-content; font-family: "Cambria Math", "STIX Two Math", "Latin Modern Math", math; font-size: clamp(25px, 2.7vw, 38px); color: var(--deep); text-align: left; margin: 0; padding: 5px 0; } .laws .v { font-weight: 700; }
 .sources { margin: 28px 0 0; padding: 0; list-style: none; display: grid; gap: 8px; max-width: 84ch; } #equations .small { max-width: 84ch; } #equations + section { padding-top: 0; }
 .facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 40px 56px; } .facts div, .limits { display: grid; gap: 8px; } .limits { margin-top: 64px; gap: 16px; } .limits h3 { font-size: 30px; }
@@ -70,7 +73,7 @@ footer .button { background: var(--deep); color: #fff; } footer .button:hover { 
 
 @media (max-width: 1000px) { .lab, .two, .charts { grid-template-columns: minmax(0, 1fr); } .stage { min-height: 460px; margin-inline: calc(50% - 50vw); } .panel { grid-template-columns: repeat(2, minmax(0, 1fr)); } .steps { grid-template-columns: minmax(0, 1fr); } .steps li { display: block; } .steps li p { margin: 8px 0; } }
 @media (max-width: 760px) {
-  .laws > div { grid-template-columns: minmax(0, 1fr); }
+  .laws > div, .times > div { grid-template-columns: minmax(0, 1fr); }
   .ticks .last { display: none; }
   .facts { grid-template-columns: minmax(0, 1fr); gap: 28px; } .limits ul { columns: 1; }
   nav { gap: 0 20px; } nav a:nth-child(2), nav a:nth-child(4) { display: none; } .claim { grid-template-columns: minmax(0, 1fr); } #word { aspect-ratio: 2.38; margin-top: 8px; } .truth { flex-wrap: wrap; padding-top: 20px; }

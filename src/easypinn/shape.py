@@ -580,7 +580,7 @@ class PoissonShape(PointsInside, Problem):
         there, wanted = self._held_places()
         fixed = self._to_unit(*_tensor(there.T))
         if self._jumps or self._ramps:
-            wanted = wanted - self._sharp(*_tensor(there.T))[0].numpy()
+            wanted = wanted - self._sharp(*_tensor(there.T))[0].cpu().numpy()
         wanted = (_tensor(wanted) - self._middle) / self._scale
 
         def given(network, share, piece):
@@ -594,7 +594,7 @@ class PoissonShape(PointsInside, Problem):
         held = cells.numbers[np.fromiter(self._fixed, int)]
         held = np.append(held[held >= 0], cells.border + np.arange(len(between)))
         balance = Balance(heat, "equation", cells, held, width, _BALANCE * equation_weight, (tuple(range(axes + 1)),), True, load,
-                          torch.stack(drift).unflatten(1, (-1, at_once)).mean(2).numpy())
+                          torch.stack(drift).unflatten(1, (-1, at_once)).mean(2).cpu().numpy())
         return [balance, Part(given, "outline", outline_weight)]
 
     def _point_residual(self, *unit, outline_weight, equation_weight, placing, sensor_weight):
@@ -615,7 +615,7 @@ class PoissonShape(PointsInside, Problem):
         places, wanted = self._held_places()
         fixed = self._to_unit(*_tensor(places.T))
         if self._jumps or self._ramps:
-            wanted = wanted - self._sharp(*_tensor(places.T))[0].numpy()
+            wanted = wanted - self._sharp(*_tensor(places.T))[0].cpu().numpy()
         wanted = (_tensor(wanted) - self._middle) / self._scale
 
         through = None

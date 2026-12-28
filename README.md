@@ -7,6 +7,7 @@ Heat transfer and fluid flow computed with neural networks (PINNs): on a page wi
 1. Install [Python](https://www.python.org/downloads/) 3.10 or newer.
 2. Unpack the archive and double-click `start-windows.bat` (Windows) or `start-mac.command` (Mac).
    On Linux: `python3 start.py`. The first run downloads the libraries it needs and takes a few minutes.
+   With an NVIDIA graphics card on Windows start `start-windows-nvidia.bat` once, see [Graphics card](#graphics-card).
 3. A page opens in the browser. Choose the task, load `points.csv`, set the conditions and properties, and press "Calculate".
 
 You can choose the conditions right on the page, so the file `conditions.csv` is optional. The button "Open a ready example" fills in everything.
@@ -291,6 +292,7 @@ problem.solve(layers=4, neurons=50, points=3000, newton_steps=100, activation="t
 | `outline_weight` | how many times more the conditions on the outline count than the equation, only for a shape from a CSV file |
 | `equation_weight` | how many times the usual weight of the equation (balance of heat or forces) is taken, usually 1 |
 | `passes_weight`, `outlet_weight` | the same for the amount of fluid that gets through the outline, and for the condition where it leaves; only `FlowShape` |
+| `device` | where to train: `"cpu"`, the processor, as usual, or `"gpu"`, an NVIDIA graphics card; only for a shape from a CSV file without sensors |
 | `sensor_weight` | how many times more the sensors count than the equation, only with `sensors`, usually 30 |
 
 The usual numbers depend on the problem (fast / normal / high):
@@ -316,6 +318,30 @@ The usual numbers depend on the problem (fast / normal / high):
 - A Newton step quickly becomes expensive: with twice as many neurons it takes about ten times longer.
 
 If the answer is not accurate, first raise `newton_steps` and `points` (`lbfgs_steps` for a rod, a plate or a search from sensors).
+
+### Graphics card
+
+The training can run on an NVIDIA graphics card. The usual PyTorch for Windows works only on the processor, so install the other one first:
+
+1. Update the driver from [nvidia.com/drivers](https://www.nvidia.com/drivers).
+2. Start `start-windows-nvidia.bat` (Linux: `python3 start.py --gpu`) once. It downloads several gigabytes. Later start the page as usual.
+3. On the page choose "Compute on: graphics card" in the settings of the neural network, or in Python write `problem.solve(device="gpu")`.
+
+`python start.py --compare` trains the same 3D flow on both and shows how much time a step takes and how far apart the answers are.
+
+Measured on Windows 11 with an NVIDIA GeForce RTX 3060 against an Intel Core i5-11400F (6 cores), the ready examples in `normal` mode,
+one run each:
+
+| Example | Training, processor | Training, card | Whole run, processor | Whole run, card | Error, both |
+| --- | --- | --- | --- | --- | --- |
+| 3D flow around a hot ball | 279 s | 67 s | 324 s | 113 s | 2.5% |
+| Flat flow around a hot pipe | 165 s | 34 s | 170 s | 39 s | 0.4% |
+| Heat in a 3D solid | 78 s | 19 s | 79 s | 21 s | 0.6% |
+
+- The usual calculation that checks the answer always runs on the processor, so the whole run gains less than the training.
+- Points and first weights are the same on both, but a card does not round the same way each time. For the ball the trained answers
+  differed by 0.8% in velocity and 0.5% in pressure. After only 10 steps the difference could reach several percent.
+- A rod, a plate and a search from sensors always run on the processor. A Mac has no such card.
 
 ### When the training stops
 

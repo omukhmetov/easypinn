@@ -4,6 +4,7 @@ import ast
 import math
 import numbers
 import operator
+from functools import partial
 
 import torch
 
@@ -34,6 +35,15 @@ def number(name, value, positive=False):
     return float(value)
 
 
+def at_home(function, *places):
+    """Call the function on the processor: formulas and finished networks stay there when training uses the graphics card."""
+    where = places[0].device
+    if where.type == "cpu":
+        return function(*places)
+    with torch.device("cpu"):
+        return function(*(place.cpu() for place in places)).to(where)
+
+
 def field(name, value, variables):
     """Return f(*tensors) -> tensor for a number, a string or a Python function.
 
@@ -60,7 +70,7 @@ def field(name, value, variables):
                 fail("bad_expression", name=name, text=value, example=example)
             fail("bad_function", name=name, reason=error, example=example)
 
-    return evaluate
+    return partial(at_home, evaluate)
 
 
 def require_finite(name, tensor):

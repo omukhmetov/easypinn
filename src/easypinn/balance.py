@@ -16,7 +16,7 @@ from scipy.spatial import Delaunay
 from . import mesh
 from .inputs import DTYPE
 
-_PIECE = 1200  # cells looked at together: more would need much memory
+_PIECE = {"cpu": 1200, "cuda": 9600}  # cells looked at together: more would need much memory, a graphics card is slow with small ones
 # Places in each cell, as shares of its corners: 3 in a triangle, 4 in a tetrahedron.
 _SHARES = {2: np.full((3, 3), 1 / 6) + np.eye(3) / 2, 3: np.full((4, 4), 0.1381966) + np.eye(4) * 0.4472136}
 AT_ONCE = len(_SHARES[2])
@@ -56,7 +56,7 @@ class Alike(Part):
 
     def __init__(self, compute, chain, *known):
         super().__init__(compute, *known)
-        self._chain = torch.from_numpy(chain)
+        self._chain = torch.as_tensor(chain)
         self._count = torch.bincount(self._chain)[:, None]
 
     def gather(self, piece, numbers):
@@ -114,14 +114,14 @@ class Balance(Part):
             along = sum(part @ coo_matrix((speed / np.sqrt(size), (range(len(size)),) * 2)).tocsr() for part, speed in zip(slopes, carried))
             stiff = stiff + along @ along.T
         # With this the squares add up to the energy of the false motion that the misses cause.
-        half = torch.linalg.cholesky(torch.from_numpy(stiff.toarray()))
+        half = torch.linalg.cholesky(torch.as_tensor(stiff.toarray()))
         half = torch.linalg.solve_triangular(half, torch.eye(len(half), dtype=DTYPE), upper=False)
         self._half = half * strength / np.sqrt(size.sum())
         self._rough = self._half.float()
         shares = table(np.repeat(size[:, None] / (axes + 1), axes + 1, axis=1)) if sources else None
         self._load = None if load is None else load[free]
         self._link, self._equations = link, len(link)
-        cuts = np.array_split(np.arange(len(size)), len(size) // _PIECE + 1)
+        cuts = np.array_split(np.arange(len(size)), len(size) // _PIECE[self._half.device.type] + 1)
         self.pieces, self.cuts = len(cuts), cuts
         self._sums = []
         for cut in cuts:
@@ -134,7 +134,7 @@ class Balance(Part):
         kinds = numbers.unflatten(0, (-1, len(self.cuts[piece])))
         out = torch.cat([sum(part[numbers.dtype] @ kinds[k] for k, part in row) for row in self._sums[piece]])
         if self._load is not None and piece == 0 and numbers.shape[1] == 1:
-            out = out + torch.from_numpy(np.tile(self._load, self._equations)[:, None])
+            out = out + torch.as_tensor(np.tile(self._load, self._equations)[:, None])
         return out
 
     def weigh(self, misses):
@@ -146,6 +146,6 @@ def _sparse(table):
     """The same table for torch, in both precisions."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")  # torch calls these tables new
-        exact = torch.sparse_csr_tensor(torch.from_numpy(table.indptr), torch.from_numpy(table.indices),
-                                        torch.from_numpy(table.data), table.shape)
+        exact = torch.sparse_csr_tensor(torch.as_tensor(table.indptr), torch.as_tensor(table.indices),
+                                        torch.as_tensor(table.data), table.shape)
     return {DTYPE: exact, torch.float32: exact.to(torch.float32)}

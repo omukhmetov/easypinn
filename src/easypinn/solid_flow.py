@@ -80,14 +80,25 @@ class _Charged:
         square += 1e-6 * np.trace(table) / len(table) * np.eye(len(table))
         self._charges = _tensor(np.linalg.solve(square, table.T @ np.ones(len(table))))
         self._nodes, self._low, self._extent = _tensor(nodes), _tensor(shape.nodes.min(0)), _tensor(extent)
-        self._seen = []
+        self._seen, self._copies = [], {}
+
+    def _at(self, places):
+        """Distances along each axis from the charges, the charges and the size of the shape, where the places are.
+
+        The flow may be asked for on the processor while the temperature trains on the graphics card.
+        """
+        if places.device not in self._copies:
+            own = self._charges, self._nodes, self._low, self._extent
+            self._copies[places.device] = [part.to(places.device) for part in own]
+        charges, nodes, low, extent = self._copies[places.device]
+        return (places * extent + low)[:, None] - nodes, charges, extent
 
     def __call__(self, places):
         if places.requires_grad:
             return self._look(places)
         # The same places are asked for again at every step until new ones are drawn.
         for before, answer in self._seen:
-            if len(before) == len(places) and torch.equal(before, places):
+            if before.device == places.device and len(before) == len(places) and torch.equal(before, places):
                 return answer
         parts = [self._look(part) for part in places.split(4096)]
         value, slopes = (torch.cat(kind, dim) for kind, dim in zip(zip(*parts), (0, 1)))
@@ -97,19 +108,18 @@ class _Charged:
     def value(self, places):
         parts = []
         for part in places.split(4096):
-            away = (part * self._extent + self._low)[:, None] - self._nodes
-            parts.append(2 * (((away**2).sum(2) + self._blur) ** -0.5 @ self._charges)[:, None] - 1)
+            away, charges, _ = self._at(part)
+            parts.append(2 * (((away**2).sum(2) + self._blur) ** -0.5 @ charges)[:, None] - 1)
         return torch.cat(parts)
 
     def _look(self, places):
-        away = (places * self._extent + self._low)[:, None] - self._nodes
+        away, charges, size = self._at(places)
         near = 1 / ((away**2).sum(2) + self._blur)
-        one = self._charges * near.sqrt()
+        one = charges * near.sqrt()
         three = one * near
         slope = -torch.einsum("nsa,ns->na", away, three)
         bend = 3 * torch.einsum("nsa,nsb,ns->nab", away, away, three * near)
         bend = bend - torch.eye(3, dtype=DTYPE) * three.sum(1)[:, None, None]
-        size = self._extent
         slopes = [slope[:, a] * size[a] for a in range(3)] + [bend[:, a, b] * size[a] * size[b] for a, b in _AXES]
         return 2 * one.sum(1)[:, None] - 1, 2 * torch.stack(slopes)[..., None]
 
@@ -124,7 +134,7 @@ class _Leveled(_Charged):
         square += 1e-8 * np.trace(square) / len(table) * np.eye(len(table))
         self._charges = _tensor(np.linalg.solve(square, table.T @ values))
         self._nodes, self._low, self._extent = _tensor(nodes), _tensor(shape.nodes.min(0)), _tensor(extent)
-        self._seen = []
+        self._seen, self._copies = [], {}
 
 
 class _Passes(Part):
@@ -145,11 +155,11 @@ class _Passes(Part):
         local += (np.ones((3, 3)) + np.eye(3)) / 12 * area[:, None, None] / shape.size**2
         rows, columns = np.repeat(number, 3, axis=1).ravel(), np.tile(number, 3).ravel()
         stiff = coo_matrix((local.ravel(), (rows, columns)), (len(nodes),) * 2).toarray()
-        half = torch.linalg.cholesky(torch.from_numpy(stiff))
+        half = torch.linalg.cholesky(torch.as_tensor(stiff))
         half = torch.linalg.solve_triangular(half, torch.eye(len(half), dtype=DTYPE), upper=False)
         shares = (_SPOTS * area[:, None, None] / 3).ravel()
         sums = coo_matrix((shares, (np.repeat(number, 3, axis=0).ravel(), np.repeat(np.arange(3 * len(faces)), 3)))).toarray()
-        self._sums = half @ torch.from_numpy(sums) * strength / unit
+        self._sums = half @ torch.as_tensor(sums) * strength / unit
         self._rough = self._sums.float()
 
     def gather(self, piece, numbers):
@@ -353,7 +363,7 @@ class SolidFlow(FlowShape):
         shape = self.geometry
         with torch.no_grad():
             _, slopes, _ = self._ask(self._network, self._to_unit(*_tensor(shape.nodes[shape.cells].mean(1).T)))
-        change = torch.stack([part for row in slopes for part in row]).norm(dim=0).numpy()
+        change = torch.stack([part for row in slopes for part in row]).norm(dim=0).cpu().numpy()
         return change * mesh.measures(shape.nodes, shape.cells)
 
     def _make_residual(self, *unit, outline_weight, equation_weight, passes_weight, outlet_weight, placing):

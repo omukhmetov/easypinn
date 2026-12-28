@@ -111,7 +111,7 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; overf
 #picture { flex: 1; min-height: 0; width: 100%; object-fit: contain; }
 #turning { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 #model { flex: 1; min-height: 0; width: 100%; background: #fff; touch-action: none; cursor: grab; } #model:active { cursor: grabbing; }
-#stopping, #heat_stopping { margin-bottom: 12px; } #stopping > .wide, #heat_stopping > .wide { grid-column: 1 / -1; } #stopping .note { margin: 0; }
+#stopping, #heat_stopping { margin-bottom: 12px; } #network > .wide, #stopping > .wide, #heat_stopping > .wide { grid-column: 1 / -1; } #stopping .note { margin: 0; }
 #curves { display: grid; gap: 14px; } #curves h3 { margin: 0 0 4px; font: 600 17px/1.3 var(--head); }
 .graphs { display: grid; grid-template-columns: 1fr 1fr; gap: 0 36px; } .graphs > div { min-width: 0; display: grid; grid-template-rows: subgrid; grid-row: span 3; align-content: start; }
 .graphs b { font-weight: 600; } .graphs .head { display: flex; flex-wrap: wrap; gap: 0 10px; align-items: baseline; font-size: 14.5px; }
@@ -324,7 +324,7 @@ const WORDS = {
     more: "Нейросеть", more_note: "Пустое поле означает обычное значение, оно видно серым.",
     quality: "Точность", fast: "для пробы", normal: "обычная", high: "высокая, дольше",
     network: "Нейросеть", flow_network: "Нейросеть для течения (и для температуры, если ниже пусто)", second_network: "Отдельно для температуры", second_note: "Заполните, если второй сети нужны другие настройки.",
-    layers: "Скрытых слоёв", neurons: "Нейронов в слое", points: "Точек обучения", adam_steps: "Шагов Adam", lbfgs_steps: "Шагов L-BFGS", newton_steps: "Шагов Ньютона", learning_rate: "Скорость обучения Adam",
+    device: "Считать на", cpu: "процессоре", gpu: "видеокарте", gpu_missing: "видеокарте NVIDIA (не найдена)", layers: "Скрытых слоёв", neurons: "Нейронов в слое", points: "Точек обучения", adam_steps: "Шагов Adam", lbfgs_steps: "Шагов L-BFGS", newton_steps: "Шагов Ньютона", learning_rate: "Скорость обучения Adam",
     activation: "Функция активации", outline_weight: "Вес условий на границе", equation_weight: "Вес уравнения, ×", passes_weight: "Вес расхода через границу, ×", outlet_weight: "Вес условия на выходе, ×", weights_note: "Веса показывают, какие ошибки обучение исправляет в первую очередь. Со знаком ×: во сколько раз больше обычного, 1 ничего не меняет. Меняйте понемногу, в 2–3 раза, и сравнивайте ошибку: слишком большой или маленький вес портит ответ.", seed: "Номер попытки", as_usual: "обычная",
     go: "Рассчитать", empty: "Здесь появится ваша форма",
     stop: "Остановить", stopped: "Расчёт остановлен", stopping: "Останавливаю",
@@ -385,7 +385,7 @@ const WORDS = {
     more: "Neural network", more_note: "An empty field means the usual value, shown in gray.",
     quality: "Accuracy", fast: "quick try", normal: "usual", high: "high, slower",
     network: "Neural network", flow_network: "Network for the flow (and for the temperature, if left empty below)", second_network: "For the temperature only", second_note: "Fill in if the second network needs other settings.",
-    layers: "Hidden layers", neurons: "Neurons in a layer", points: "Training points", adam_steps: "Adam steps", lbfgs_steps: "L-BFGS steps", newton_steps: "Newton steps", learning_rate: "Adam learning rate",
+    device: "Compute on", cpu: "processor", gpu: "graphics card", gpu_missing: "NVIDIA graphics card (not found)", layers: "Hidden layers", neurons: "Neurons in a layer", points: "Training points", adam_steps: "Adam steps", lbfgs_steps: "L-BFGS steps", newton_steps: "Newton steps", learning_rate: "Adam learning rate",
     activation: "Activation", outline_weight: "Weight of the outline conditions", equation_weight: "Weight of the equation, ×", passes_weight: "Weight of the fluid through the outline, ×", outlet_weight: "Weight of the outlet condition, ×", weights_note: "The weights tell training which misses to repair first. With the sign ×: how many times the usual, 1 changes nothing. Change them a little, 2 or 3 times, and compare the error: a weight that is far too large or small spoils the answer.", seed: "Attempt number", as_usual: "usual",
     go: "Calculate", empty: "Your shape will appear here",
     stop: "Stop", stopped: "Calculation stopped", stopping: "Stopping",
@@ -415,6 +415,7 @@ const HEAT_NETWORK = ["layers", "neurons", "newton_steps", "points", "adam_steps
 const NETWORK = ["layers", "neurons", "adam_steps", "lbfgs_steps", "learning_rate", "activation", "outline_weight", "equation_weight"];
 const seeking = () => !!sensors && task != "flow";  // a number is looked for from the sensors
 const usualFor = kind => START.usual[(kind && shape?.axes.length == 3 ? "solid_" : "") + kind + "quality"][$("quality").value];
+const devices = () => seeking() ? [] : ["device"];  // that search always runs on the processor
 const usualKind = () => task == "flow" ? "flow_" : seeking() ? "" : "heat_";
 const shown = () => seeking() ? NETWORK : ["layers", "neurons", "newton_steps", ...NETWORK.slice(2), ...(task == "flow" ? ["passes_weight", "outlet_weight"] : [])];
 const MOTION = () => ["wall", "speed", "outlet", ...shape.axes.map(axis => "velocity_" + axis)], HEAT = ["temperature", "flux", "insulated"];
@@ -564,10 +565,12 @@ function drawNetwork() {
     const words = el("span", { textContent: T(name) });
     if (name == "activation") return el("label", {}, words, el("select", { onchange() { store[name] = this.value; touched(); } },
       option("", `${T("as_usual")} (${usual.activation})`, !store[name]), ...["tanh", "sin", "swish"].map(a => option(a, a, store[name] == a))));
+    if (name == "device") return el("label", { className: "wide" }, words, el("select", { onchange() { store[name] = this.value; touched(); } },
+      option("", T("cpu"), !store[name]), Object.assign(option("gpu", START.card ? `${T("gpu")} (${START.card})` : T("gpu_missing"), store[name] == "gpu"), { disabled: !START.card })));
     const before = name == "outline_weight" ? START.usual.outline_weight[weights] : name == "sensor_weight" ? START.usual.sensor_weight : name == "seed" ? 0 : name.endsWith("_weight") ? 1 : usual[name];
     return el("label", {}, words, el("input", { type: "text", inputMode: "decimal", placeholder: before, value: store[name] || "", oninput() { store[name] = this.value; touched(); } }));
   }));
-  fill($("network"), net, seeking() ? "sensors" : task, [...shown(), ...(seeking() ? ["sensor_weight"] : []), "seed"], usualFor(usualKind()));
+  fill($("network"), net, seeking() ? "sensors" : task, [...devices(), ...shown(), ...(seeking() ? ["sensor_weight"] : []), "seed"], usualFor(usualKind()));
   drawStopping($("stopping"), net, "stop_steps"); drawStopping($("heat_stopping"), heatNet, "stop_as_first");
   const warm = usualFor("heat_");
   fill($("heat_network"), heatNet, "heat", HEAT_NETWORK, warm);
@@ -880,7 +883,7 @@ $("form").onsubmit = async event => {
       const box = $(place).querySelector("input");
       if (box && !(+box.value.trim().replace(",", ".") > 0)) { openStep("more"); box.classList.add("wrong"); box.focus(); throw new Error(T("need_stop")); }
     }
-    const { seed, sensor_weight } = net, settings = Object.fromEntries([...shown(), "points", "stop", "stop_value"].map(name => [name, net[name] || ""])), warm = task == "flow" && $("heat").checked;
+    const { seed, sensor_weight } = net, settings = Object.fromEntries([...devices(), ...shown(), "points", "stop", "stop_value"].map(name => [name, net[name] || ""])), warm = task == "flow" && $("heat").checked;
     const order = { shape: shape.shape, task, fields: typed[task], conditions: rows, heat: warm, quality: $("quality").value, seed, sensors: unknown ? sensors.sensors : null, settings: unknown ? { ...settings, sensor_weight } : settings, heat_settings: heatNet, placing: placed() }, own = placed().layout != "auto" || !!placing.zone;
     asked = { shape, task, heat: warm, own, sensors: !!unknown, wall: rows.findLast(row => row.type == "wall")?.group };
     busy(true);

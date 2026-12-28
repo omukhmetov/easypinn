@@ -411,6 +411,25 @@ _TEXTS = {
     "wall_from": {"en": "from ({place})", "ru": "от точки ({place})"},
     "approximate_title": {"en": "approximate, error about {error}", "ru": "приблизительно, ошибка около {error}"},
     "not_checked_title": {"en": "found from derivatives, accuracy not checked", "ru": "получено через производные, точность не проверялась"},
+    "device": {
+        "en": 'device must be "cpu" (the processor) or "gpu" (an NVIDIA graphics card), you passed {value}.',
+        "ru": 'device это "cpu" (процессор) или "gpu" (видеокарта NVIDIA), а передано {value}.',
+    },
+    "no_card_support": {
+        "en": "The installed PyTorch works only on the processor. If the computer has an NVIDIA card, close the program and start "
+              "start-windows-nvidia.bat once (Linux: start.py --gpu): it installs the version for graphics cards. Or compute on the processor.",
+        "ru": "Установленная версия PyTorch считает только на процессоре. Если на компьютере есть карта NVIDIA, закройте программу и запустите "
+              "один раз start-windows-nvidia.bat (Linux: start.py --gpu): он поставит версию для видеокарт. Или считайте на процессоре.",
+    },
+    "card_memory": {
+        "en": "The graphics card has too little memory for this. Take fewer neurons or points, or compute on the processor.",
+        "ru": "Видеокарте не хватило памяти. Возьмите меньше нейронов или точек либо считайте на процессоре.",
+    },
+    "on_card": {"en": "{steps}, on the graphics card {card}", "ru": "{steps}, на видеокарте {card}"},
+    "no_card": {
+        "en": "No NVIDIA graphics card was found, or its driver is too old. Update the driver from nvidia.com or compute on the processor.",
+        "ru": "Видеокарта NVIDIA не найдена, или её драйвер слишком старый. Обновите драйвер с nvidia.com или считайте на процессоре.",
+    },
     "steps_adam": {"en": "Adam {count} steps", "ru": "шагов Adam {count}"},
     "steps_lbfgs": {"en": "L-BFGS {count} steps", "ru": "шагов L-BFGS {count}"},
     "steps_newton": {"en": "Newton {count} steps", "ru": "шагов Ньютона {count}"},

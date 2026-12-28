@@ -99,6 +99,17 @@ result = problem.solve()</pre></li>
   <p class="small">Error on a logarithmic scale, as a share of the size of the velocity or of the variation of the pressure and temperature. Re is the Reynolds number. For the ball at Re 113 the pressure of the finite element solution may itself be off by about 3%. Measured with version 0.13; the velocities and pressures in flat flows are from version 0.10, and the way they are computed has not changed since.</p>
 </section>
 
+<section id="time"><div class="wrap">
+  <div class="head"><h2>Shorter waits with a graphics card</h2>
+  <p>easypinn runs on an ordinary processor. If the computer has an NVIDIA card, the training can move there, and in these three examples the whole run took about a quarter to a third of the time with the same error.</p></div>
+  <div class="times">
+    <div><h3>3D flow around a hot ball</h3><div class="bars"><div class="cpu"><span>processor</span><p><i style="--x:1.000"></i><b>5 min 24 s</b></p></div><div class="gpu"><span>graphics card</span><p><i style="--x:0.349"></i><b>1 min 53 s</b></p></div></div></div>
+    <div><h3>Flat flow around a hot pipe</h3><div class="bars"><div class="cpu"><span>processor</span><p><i style="--x:0.525"></i><b>2 min 50 s</b></p></div><div class="gpu"><span>graphics card</span><p><i style="--x:0.120"></i><b>39 s</b></p></div></div></div>
+    <div><h3>Heat in a 3D solid</h3><div class="bars"><div class="cpu"><span>processor</span><p><i style="--x:0.244"></i><b>1 min 19 s</b></p></div><div class="gpu"><span>graphics card</span><p><i style="--x:0.065"></i><b>21 s</b></p></div></div></div>
+  </div>
+  <p class="small">Training and check together, version 0.14, normal mode, one run each: GeForce RTX 3060 against Core i5-11400F, Windows 11. The check always runs on the processor. So does the search for an unknown number from sensors. Linux with a card has not been tried yet.</p>
+</div></section>
+
 <section id="unknown" class="deep"><div class="wrap two bleed">
   <div>
     <h2>Finding a material from twelve thermometers</h2>
@@ -142,7 +153,7 @@ result = problem.solve()</pre></li>
 
 <footer id="install"><div class="wrap two">
   <div><h2>Try it on your own shape</h2>
-  <p>You need Python 3.10 or newer. The first start installs everything into its own folder and opens the page.</p>
+  <p>You need Python 3.10 or newer. The first start installs everything into its own folder and opens the page. For an NVIDIA card on Windows, run start-windows-nvidia.bat once.</p>
   <p class="go"><a class="button" href="https://github.com/omukhmetov/easypinn">Open on GitHub</a></p></div>
   <div><pre id="commands">git clone https://github.com/omukhmetov/easypinn.git
 cd easypinn
