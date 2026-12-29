@@ -31,7 +31,7 @@ nav, .claim { padding-inline: max(16px, 4vw); } nav { display: flex; flex-wrap: 
 .head { display: grid; gap: 14px; margin-bottom: 36px; } .head p { max-width: 74ch; }
 
 .lab { display: grid; grid-template-columns: minmax(0, 1fr) 316px; gap: 40px; }
-.stage { position: relative; background: var(--tint); margin-left: calc(50% - 50vw); min-height: 600px; }
+.stage { position: relative; background: var(--tint); margin-left: calc(50% + 178px - 50vw); min-height: 600px; }
 .stage > canvas { position: absolute; inset: 0 0 74px; width: 100%; height: calc(100% - 74px); cursor: grab; }
 #wait { position: absolute; inset: 45% 0 auto; margin: auto; text-align: center; color: var(--soft); }
 .scale { position: absolute; left: 24px; right: 24px; bottom: 18px; font-size: 15px; } .scale canvas { width: 100%; height: 12px; border-radius: 3px; } .scale div { display: flex; justify-content: space-between; margin-top: 5px; gap: 10px; }

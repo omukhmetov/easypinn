@@ -3,13 +3,13 @@ const $ = id => document.getElementById(id), still = matchMedia("(prefers-reduce
 
 // Measured errors in percent (velocity, pressure, temperature), from the README of the library.
 const TRIED = [
-  { "3D flows": [["Round pipe", 13, .3, .6], ["Square channel", 12, .3, 1.0], ["Bend", 32, 1.3, 1.3], ["Hot ball in a channel", 11, 1.4, 1.9, 1.3], ["Step", 29, 1.8, 2.2], ["Cube on the floor", 19, 2.7, 4.5], ["Cube in the middle", 11, 3.2, 2.7], ["Hot ball, faster", 113, 2.2, 5.1, 4.1], ["Box with a moving lid", 10, 4.8, 9.1]],
-    "Warm fluid that rises": [["Square, one side hot", "Ra 10,000", .2, .2, .1], ["Square, one side hot", "Ra 100,000", .5, .2, .2], ["Square, one side hot", "Ra 1,000,000", 2.8, .9, .7], ["Square, heat flux", "Ra 100,000", .2, .1, .3], ["Hot pipe in a cold box", "Ra 100,000", .6, .5, .4], ["Square heated from below", "Ra 10,000", .1, .8, .8], ["Open shaft, hot walls", "Ra 10,000", 2.6, 7.7, .8]],
+  { "3D flows": [["Round pipe", 13, .2, .6], ["Square channel", 12, .2, .7], ["Bend", 32, 1.2, 1.6], ["Hot ball in a channel", 11, 1.0, 1.7, 1.2], ["Step", 29, 1.0, 1.2], ["Cube on the floor", 19, 2.4, 3.1], ["Cube in the middle", 11, 2.5, 1.9], ["Hot ball, faster", 113, 1.9, 4.9, 4.0], ["Box with a moving lid", 10, 4.5, 8.1]],
+    "Warm fluid that rises": [["Square, one side hot", "Ra 10,000", .2, .2, .1], ["Square, one side hot", "Ra 100,000", .5, .2, .2], ["Square, one side hot", "Ra 1,000,000", 2.8, .9, .7], ["Square, heat flux", "Ra 100,000", .2, .1, .3], ["Hot pipe in a cold box", "Ra 100,000", .6, .5, .4], ["Square heated from below", "Ra 10,000", .1, .8, .8], ["Open shaft, hot walls", "Ra 10,000", 2.6, 7.7, .8], ["3D: hot ball in a box", "Ra 23,000", 3.4, 1.3, 2.6], ["3D: cube, one side hot", "Ra 10,000", 2.3, 4.5, 1.4], ["3D: open shaft, fast mode", "Ra 8,000", 1.1, 5.3, 4.9]],
     "Solids heating over time": [["Square, heat flux", , , , 0], ["Square, heat inside", , , , .4], ["Square, suddenly cooled", , , , .6], ["Plate with a hot hole", , , , .8], ["Wavy start temperature", , , , 1.4], ["3D block", , , , 7.6]],
-    "Flat flows over time, fast mode": [["Channel, inlet changes", 56, .5, 1.5], ["Channel, warm walls", 56, .4, 1.4, 1.3], ["Channel", 38, .4, 1.7], ["Hot pipe in a channel", 35, 1.2, 2.7, 2.0], ["Square, one side hot", "Ra 10,000", 1.9, .9, 3.1], ["Pipe in a channel", 105, 3.0, 5.5], ["Step", 70, 3.5, 5.7]] },
-  { "Flat flows": [["Moving wall", 40, 0, .1, 0], ["Nozzle", 39, .2, .2, .6], ["Two cylinders", 51, .3, .6, .5], ["Two streams mixing", 39, .5, .6, .3], ["Outline only, no inner points", 53, .6, 1.4, 1.6], ["Box with a moving lid", 50, 1.5, 1.0, 1.2], ["Tee with two outlets", 40, .4, 1.5, 1.4], ["Bend", 76, .8, 1.7, 1.2], ["Bank of tubes", 45, 1.3, 1.3, 1.8], ["Square bar", 54, 1.2, 2.2, 1.7], ["Gap in a partition", 20, 2.2, 1.8, 1.9], ["Air past a bar", 249, .8, 2.3, 1.8], ["Step", 112, .3, 1.2, 1.0], ["Tilted thin plate", 55, .8, 2.7, 1.0], ["Thin wing, faster", 112, .5, 4.0], ["Water past a hot pipe", 105, .3, .6, 3.0], ["Thin wing", 22, .3, 4.8]],
+    "Flat flows over time, fast mode": [["Channel, inlet changes", 56, .4, 1.1], ["Channel, warm walls", 56, .3, 1.3, 1.3], ["Channel", 38, .2, 1.3], ["Hot pipe in a channel", 35, .6, 2.0, 2.0], ["Square, one side hot", "Ra 10,000", 1.0, .7, 3.4], ["Pipe in a channel", 105, 1.6, 3.1], ["Step", 70, 1.3, 3.0]] },
+  { "Flat flows": [["Moving wall", 40, 0, 0, 0], ["Nozzle", 39, .1, .2, .6], ["Two cylinders", 51, .1, .4, .5], ["Two streams mixing", 39, .4, .4, .4], ["Outline only, no inner points", 53, .3, .9, 1.6], ["Box with a moving lid", 50, 1.8, .6, 1.2], ["Tee with two outlets", 40, .2, .3, 1.4], ["Bend", 76, .5, 1.0, 1.1], ["Bank of tubes", 45, .6, .7, 1.7], ["Square bar", 54, .7, .8, 1.4], ["Gap in a partition", 20, 1.6, 1.8, 1.4], ["Air past a bar", 249, .4, 1.1, 1.6], ["Step", 112, .2, 1.1, .9], ["Tilted thin plate", 55, .5, 1.7, 1.1], ["Thin wing, faster", 112, .2, 1.7], ["Water past a hot pipe", 105, .2, .4, 3.1], ["Thin wing", 22, .2, 2.0]],
     "Steady heat": [["Flat part", , , , .1], ["Channel with a given flow", , , , .2], ["3D part", , , , .6], ["Thin plate, three channels", , , , 1.4], ["Plate with the word easypinn", , , , 2.7], ["Thin plate under a hot chip", , , , 3.5]],
-    "3D flows over time, fast mode": [["Square channel, hot walls", 12, 3.3, 6.2, 8.8], ["Square channel", 12, 3.4, 9.0], ["Hot ball in a channel", 11, 3.6, 10.4, 2.9]],
+    "3D flows over time, fast mode": [["Square channel, hot walls", 12, .8, 5.1, 2.5], ["Square channel", 12, 1.1, 5.0], ["Hot ball in a channel", 11, 2.0, 6.8, 2.5], ["Box with a moving lid", 10, 5.8, 6.3], ["Ball gets hot in a box", "Ra 23,000", 8.7, 2.3, 5.5]],
     "Heat in a stream, over time": [["Channel giving off heat", , , , 1.0], ["Warm front", , , , 1.1], ["Warm fluid for a while", , , , 1.1], ["Walls become hot", , , , 1.2], ["Same, three times as long", , , , 1.5], ["3D channel", , , , 2.4], ["Cold fluid, hot walls", , , , 2.9]] },
 ];
 {
@@ -82,12 +82,13 @@ $("minutes").textContent = (DATA.ball.seconds / 60).toFixed(1);
     $("what").innerHTML = d.fields.map((f, i) => `<label><input type="radio" name="what" value="${i}"${i ? "" : " checked"}><span>${f.name[0].toUpperCase() + f.name.slice(1)}</span></label>`).join("");
     $("about").textContent = d.about; refresh();
   }
-  const load = name => DATA[name] ? Promise.resolve() : new Promise((done, fail) => { const s = document.createElement("script"); s.src = `data/${name}.js?v=f6dfc406`; s.onload = done; s.onerror = fail; document.body.append(s); });
+  const load = name => DATA[name] ? Promise.resolve() : new Promise((done, fail) => { const s = document.createElement("script"); s.src = `data/${name}.js?v=1cec09b8`; s.onload = done; s.onerror = fail; document.body.append(s); });
   let asked = 0;
   $("problem").addEventListener("change", async e => {
     const mine = ++asked, name = e.target.value; $("wait").textContent = "Loading the result"; $("wait").hidden = false;
     try { await load(name); if (mine === asked) await open(name); } catch (_) { $("wait").textContent = "The result did not load. Choose it again to retry."; }
   });
+  $("toair").addEventListener("click", () => document.querySelector("#problem input[value=air]").click());
   $("what").addEventListener("change", e => { lab.what = +e.target.value; refresh(); });
   $("mode").addEventListener("change", e => { lab.mode = +e.target.value; refresh(); });
   $("axis").addEventListener("change", e => { const a = +e.target.value; lab.look.whole = a === 3; if (a < 3) lab.axis = a; $("cut").disabled = a === 3; tip.hidden = true; lab.draw(); go(); });
