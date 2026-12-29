@@ -39,8 +39,8 @@ The page is in English and Russian; the switch is at the top.
 | The same on any shape from a CSV file, flat or 3D | `PoissonShape` | −conductivity · (u_xx + u_yy + u_zz) = source |
 | How such a shape heats up and cools down | `PoissonShape` with `time` | density · heat_capacity · u_t = conductivity · (u_xx + u_yy + u_zz) + source |
 | Fluid flow and the heat in it, on any shape from a CSV file, flat or 3D | `FlowShape` | the Navier–Stokes equations |
-| Warm fluid that rises by itself (natural convection), flat | `FlowShape` with `expansion` | the same with the lift of warm fluid |
-| How a flow starts and changes, with heat or without, flat or 3D; warm fluid that rises only flat | `FlowShape` with `time` | the same with density · ∂u/∂t |
+| Warm fluid that rises by itself (natural convection), flat or 3D | `FlowShape` with `expansion` | the same with the lift of warm fluid |
+| How a flow starts and changes, with heat or without, also when warm fluid rises by itself, flat or 3D | `FlowShape` with `time` | the same with density · ∂u/∂t |
 
 ## Your own shape: two CSV files
 
@@ -125,8 +125,8 @@ moment.
   is checked at 16 moments together in a flat shape and at 10 in a solid; `moments=24` changes that. Each needs at least 10 points.
 - The start holds exactly, so it has no weight among the settings.
 - It works with a given `velocity` too, see the next section. The velocity itself does not change with time.
-- What works over time: solids, heat in a given flow, and [flows](#a-flow-that-changes-with-time) with `FlowShape`, all of them flat and 3D. Warm fluid that rises by
-  itself is flat only, as in the steady state.
+- What works over time: solids, heat in a given flow, and [flows](#a-flow-that-changes-with-time) with `FlowShape`, warm fluid that rises by itself
+  included, all of them flat and 3D.
 - With `sensors` an unknown number is found over time too, see [below](#finding-a-number-from-measurements-over-time).
 
 ### Conditions that change with time
@@ -248,10 +248,11 @@ What was found in `fast` mode, with sensors that are off at random by about 0.3 
 | Heat flux, the same channel, 5 sensors | 7 | 7.03 | 7.01 |
 | Conductivity, flat channel over time, 5 sensors at 4 moments | 0.05 | 0.0502 | 0.0502 |
 | Conductivity, warm fluid that rises in a square, 5 sensors | 0.03 | 0.0294 | 0.0292 |
-| Conductivity, 3D channel with hot walls, 4 sensors | 0.05 | 0.0501 | 0.0487 |
+| Conductivity, 3D channel with hot walls, 4 sensors | 0.05 | 0.0501 | 0.0496 |
+| Conductivity, warm fluid that rises in a cube, 5 sensors | 0.03 | 0.0292 | 0.0292 |
 | Conductivity, 3D channel over time, 4 sensors at 4 moments | 0.05 | 0.0500 | 0.0499 |
 
-In 3D the temperature of the `fast` network is about 5% off in this example, and the result says so. A steady search took 1 to 3 minutes,
+In the 3D channel the temperature of the `fast` network is about 2.5% off, and the result says so. A steady search took 1 to 3 minutes,
 the flat one over time 16 minutes, the 3D one over time 38 minutes, on one core of a busy processor.
 
 ## The flow itself, with heat
@@ -328,18 +329,19 @@ result = problem.solve()
 result.plot(view="streams")
 ```
 
-On the page choose the task "Flow and heat" and tick "Warm fluid rises by itself", or press "Example: hot pipe in a box".
+On the page choose the task "Flow and heat" and tick "Warm fluid rises by itself", or press "Example: hot pipe in a box" (for a 3D shape "Example: hot ball in a box",
+in Python `make_convection_template("box", dimensions=3)`).
 
-- Gravity points down, against `y`. `gravity=9.81` can be changed.
+- Gravity points down, against `y` in a flat shape and against `z` in a 3D one. `gravity=9.81` can be changed.
 - The type `outlet` is an opening here: fluid may leave there or come in from outside, straight and with the temperature outside.
   That is the given temperature of the opening or of the entering fluid; `outside_temperature=20` sets it by hand.
 - A speed at an inlet or a moving wall can be combined with the rising.
 - The density changes only in the lift (Boussinesq approximation). That is good for differences up to about 30 degrees in air and a few degrees in water.
 - One network finds the velocity, the pressure and the temperature together, so there is no `heat={...}` here. It takes 1.5 times the usual
-  number of Newton steps, above a Rayleigh number of 50,000 2.5 times.
+  number of Newton steps, above a Rayleigh number of 50,000 2.5 times; in 3D 2.4 and 3.2 times.
 - Fluid heated from below can turn one way or the other, and both are right. The answer is compared with the flow that the network has
   found, if the usual method confirms that such a flow exists and lasts; the result then says that another flow is possible too.
-- Only flat shapes so far.
+- It works for flat and 3D shapes, in the steady state and with `time`.
 
 The Rayleigh number tells how strongly the fluid rises. It grows with the third power of the height: the example has 23,000, while the same
 30 degrees in a box of 20 cm give 23 million. Such a flow is often not steady, and the library is not made for it: from about a million
@@ -348,7 +350,7 @@ expect larger errors, see [the table](#what-was-checked-for-warm-fluid-that-rise
 ### A flow that changes with time
 
 Give `time`, and the library finds how the flow sets out from rest and changes, up to that moment. With temperatures it needs `initial` too, the
-temperature of the fluid at the start. It works for a flow alone and a flow with heat, flat and 3D, and for warm fluid that rises by itself in a flat shape.
+temperature of the fluid at the start. It works for a flow alone and a flow with heat, flat and 3D, and for warm fluid that rises by itself.
 
 ```python
 problem = FlowShape("pipe/points.csv", "pipe/conditions.csv", viscosity=0.1, density=1,
@@ -373,7 +375,8 @@ With a 3D shape the example is a flow that sets out around a hot ball.
   most a tenth of `time`; the result names it. `starts_in=0.05` sets it by hand, in seconds.
 - The time is cut into stages, each about as long as the fluid needs to cross one and a half widths, at most 20. In each stage a network gives the flow at 4 moments (3 in a 3D shape)
   at once (`moments`), and between them it follows a smooth curve. Each stage begins exactly where the last one ended. If the time is long compared with
-  that, a steady calculation tells more for less work.
+  that, a steady calculation tells more for less work. After a sudden change the first stages are shorter and then grow. In 3D the very first one
+  gets twice as many Newton steps.
 - With heat each stage has a second network for the temperature, as in a steady flow. Warm fluid that rises needs only one for both.
 - The swinging of a flow behind an obstacle builds up slowly from rest, often over more than the 20 stages that are possible. It has not been checked yet.
 
@@ -530,6 +533,15 @@ one run each:
 | Flat flow around a hot pipe | 165 s | 34 s | 170 s | 39 s | 0.4% |
 | Heat in a 3D solid | 78 s | 19 s | 79 s | 21 s | 0.6% |
 
+The same computers and version 0.20.0, `fast` mode, only the training:
+
+| Example in 3D | Processor | Card |
+| --- | --- | --- |
+| Channel, a flow that sets out | 359 s | 119 s |
+| Box with a moving lid, over time | 326 s | 109 s |
+| Channel whose walls are hot, over time | 1252 s | 441 s |
+| Hot ball in a box of air | 192 s | 42 s |
+
 - The usual calculation that checks the answer always runs on the processor, so the whole run gains less than the training.
 - Points and first weights are the same on both, but a card does not round the same way each time. For the ball the trained answers
   differed by 0.8% in velocity and 0.5% in pressure. After only 10 steps the difference could reach several percent.
@@ -571,10 +583,12 @@ What does not work well yet:
 - If the reference calculation does not find a steady flow either, the library does not start and tells you up to which speed
   or viscosity one can be found.
 - Warm fluid that rises: a strong flow back into the shape through an opening, for example a slow hot stream that ends in cool air
-  (velocity 18% off), and Rayleigh numbers above a million. 
+  (velocity 18% off), and Rayleigh numbers above a million. In 3D use `normal` mode: in `fast` mode a cube heated
+  from one side is about 5% off, and a ball that gets hot in a box up to 9% at the worst moment.
+- 3D flows that change with time: in the first moments the pressure is 5 to 7% off.
 - Heating over a very short time, when heat gets only a few millimeters into a large part: the points in the file have to be closer
   than that near the outline. The reference calculation needs them too; if it is itself in doubt, the result says by how much.
-- 3D flows with sharp edges and few points in the file. Where a moving lid meets a wall at rest, the error of the pressure stays above 5% (see the table).
+- 3D flows with sharp edges and few points in the file. Where a moving lid meets a wall at rest, the pressure is 4 to 8% off, and the check cannot tell it more exactly (see the table).
   In 3D the library does not check whether a small push would make the flow swing; above a Reynolds number of about 100 it says so.
 - Heat in thin 3D parts with a strong heat flux on a small spot: a few percent (see the table).
 
@@ -633,21 +647,21 @@ Steady solids now train about twice as fast as before, with the same answers.
 `fast` mode, one calculation each, compared at 12 moments from 1% of the time to its end; the worst moment counts. Error of velocity / pressure / temperature in percent.
 The fluid starts from rest. Re is the Reynolds number, Ra the Rayleigh number:
 
-| Case | Worst moment | At the end |
-| --- | --- | --- |
-| Channel, Re 38 | 0.4 / 1.7 / – | 0.1 / < 0.1 / – |
-| Channel whose inlet speed changes, Re 56 | 0.5 / 1.5 / – | 0.1 / 0.8 / – |
-| Channel with a hot wall and a heat flux, Re 56 | 0.4 / 1.4 / 1.3 | 0.1 / < 0.1 / 1.0 |
-| Hot pipe across a channel, Re 35 | 1.2 / 2.7 / 2.0 | 0.4 / 0.1 / 1.6 |
-| Step in a channel, Re 70 | 3.5 / 5.7 / – | 1.0 / 0.6 / – |
-| Box with a moving lid, Re 50 | 3.5 / 13.7 / – | 2.9 / 11.1 / – |
-| Square heated from the side, Ra 10,000 | 1.9 / 0.9 / 3.1 | 1.0 / 0.7 / 2.1 |
-| Pipe across a channel, Re 105, without heat | 3.0 / 5.5 / – | 0.9 / 0.4 / – |
-| `normal` mode: hot pipe across a channel, Re 35 | 0.5 / 1.7 / 1.6 | 0.2 / 0.1 / 1.0 |
-| `normal` mode: square heated from the side, Ra 10,000 | 1.9 / 0.9 / 3.3 | 0.6 / 0.7 / 1.9 |
+| Case | Worst moment, 0.20.0 | At the end, 0.20.0 | Worst moment, 0.18.0 |
+| --- | --- | --- | --- |
+| Channel, Re 38 | 0.2 / 1.3 / – | 0.0 / 0.0 / – | 0.4 / 1.7 / – |
+| Channel whose inlet speed changes, Re 56 | 0.4 / 1.1 / – | 0.1 / 0.8 / – | 0.5 / 1.5 / – |
+| Channel with a hot wall and a heat flux, Re 56 | 0.3 / 1.3 / 1.3 | 0.1 / 0.0 / 1.3 | 0.4 / 1.4 / 1.3 |
+| Hot pipe across a channel, Re 35 | 0.6 / 2.0 / 2.0 | 0.3 / 0.1 / 1.5 | 1.2 / 2.7 / 2.0 |
+| Step in a channel, Re 70 | 1.3 / 3.0 / – | 0.6 / 0.5 / – | 3.5 / 5.7 / – |
+| Box with a moving lid, Re 50 | 2.7 / 11.4 / – | 2.7 / 9.5 / – | 3.5 / 13.7 / – |
+| Square heated from the side, Ra 10,000 | 1.0 / 0.7 / 3.4 | 0.7 / 0.7 / 1.8 | 1.9 / 0.9 / 3.1 |
+| Pipe across a channel, Re 105, without heat | 1.6 / 3.1 / – | 0.6 / 0.3 / – | 3.0 / 5.5 / – |
+| `normal` mode: hot pipe across a channel, Re 35 | 0.3 / 1.5 / 1.5 | 0.2 / 0.1 / 0.9 | 0.5 / 1.7 / 1.6 |
+| `normal` mode: square heated from the side, Ra 10,000 | 1.0 / 0.8 / 3.8 | 0.7 / 0.7 / 2.3 | 1.9 / 0.9 / 3.3 |
 
-In the heated square more training does not help, but more points in the file do: with 33 along each side instead of 17 `fast` gives 2.0 / 0.9 / 2.0 at the
-worst moment and 0.8 / 0.2 / 0.7 at the end. The calculations took 7 to 25 minutes in `fast` mode and 37 to 56 minutes in `normal` mode, each on one core
+In the heated square more training does not help, but more points in the file do: with 25 along each side instead of 17 `fast` gives 0.9 / 0.5 / 2.0 at the
+worst moment and 0.7 / 0.4 / 1.1 at the end. The calculations took 4 to 13 minutes in `fast` mode and 26 to 32 minutes in `normal` mode, each on one core
 of a busy processor.
 
 Where the moving lid meets a wall at rest, the pressure has no limit, so there it is the weak spot, as in a steady flow. The reference calculation itself was
@@ -655,66 +669,73 @@ checked against a vortex whose motion is known exactly (velocity 0.02% off on 44
 
 The same for 3D shapes:
 
-| Case | Worst moment | At the end |
-| --- | --- | --- |
-| Square channel, Re 12 | 3.4 / 9.0 / – | 1.1 / 1.8 / – |
-| The same with hot walls | 3.3 / 6.2 / 8.8 | 1.1 / 2.3 / 3.4 |
-| Hot ball in a channel, Re 11 (the example on the page) | 3.6 / 10.4 / 2.9 | 2.2 / 1.1 / 2.9 |
-| Box with a moving lid, Re 10 | 8.2 / 45 / – | 6.0 / 31 / – |
-| `normal` mode: square channel, Re 12 | 3.2 / 4.6 / – | 1.0 / 2.0 / – |
-| `normal` mode: box with a moving lid, Re 10 | 5.4 / 30 / – | 4.8 / 29 / – |
+| Case | Worst moment, 0.20.0 | At the end, 0.20.0 | Worst moment, 0.19.0 | At the end, 0.19.0 |
+| --- | --- | --- | --- | --- |
+| Square channel, Re 12 | 1.1 / 5.0 / – | 0.5 / 0.2 / – | 3.4 / 9.0 / – | 1.1 / 1.8 / – |
+| The same with hot walls | 0.8 / 5.1 / 2.5 | 0.4 / 0.1 / 1.0 | 3.3 / 6.2 / 8.8 | 1.1 / 2.3 / 3.4 |
+| Hot ball in a channel, Re 11 (the example on the page) | 2.0 / 6.8 / 2.5 | 1.3 / 1.1 / 2.4 | 3.6 / 10.4 / 2.9 | 2.2 / 1.1 / 2.9 |
+| Box with a moving lid, Re 10 | 5.8 / 6.3 / – | 5.7 / 3.8 / – | 8.2 / 45 / – | 6.0 / 31 / – |
+| Ball that gets hot in a box of air, Ra 23,000 | 8.7 / 2.3 / 5.5 | 7.4 / 1.7 / 4.8 | – | – |
+| `normal` mode: square channel | 0.9 / 4.8 / – | 0.4 / 0.1 / – | 3.2 / 4.6 / – | 1.0 / 2.0 / – |
+| `normal` mode: the same with hot walls | 0.8 / 4.8 / 2.5 | 0.3 / 0.2 / 0.9 | – | – |
+| `normal` mode: hot ball in a channel | 1.4 / 6.6 / 2.5 | 1.0 / 1.1 / 2.4 | – | – |
+| `normal` mode: box with a moving lid | 5.3 / 7.5 / – | 5.2 / 3.7 / – | 5.4 / 30 / – | 4.8 / 29 / – |
+| `normal` mode: ball that gets hot in a box of air | 7.8 / 2.0 / 5.5 | 6.1 / 1.8 / 4.1 | – | – |
 
-These files have 7 points along each edge, so the reference calculation is rough itself: it is in doubt by 3% for the velocity in the channel and by 5% in the
-box. The errors are largest while the fluid sets out and get smaller later. More steps help (`newton_steps`), more training points did not.
-Near the moving lid the pressure has no limit, and on so few points it stays about 30% off even in `normal` mode; use the velocity there, not the pressure.
-A calculation takes long: 15 minutes in `fast` mode for the flow alone, 50 to 80 minutes with heat, and 25 to 50 minutes in `normal` mode for the flow alone, each on one core of a busy processor.
+The worst moment is in the first few hundredths of the time, while the fluid sets out; there the pressure stays 5 to 7% off, also in `normal` mode, which takes
+twice as long and gains little. The files of the channel and the box have only 7 points along each edge, so the reference calculation is rough itself. In the box with the lid we compared
+both with a finer one: the usual check was 11% off in pressure and 3% in velocity, the network 7 to 8.5% in pressure. So the numbers for the lid say no more than that both agree
+within what the check can tell. More points in the file make both better.
+
+Training in `fast` mode took 2 minutes for the channel and the box, 7.5 with hot walls and 10 with the ball on a graphics card (RTX 3060); on six cores of a processor 5 to 6 minutes for the flow
+alone and 21 with hot walls. `normal` mode took 4 minutes for a flow alone and 15 to 21 with heat on the card.
 Against a vortex whose motion is known exactly the reference calculation is 0.1% off in velocity (11 points along each edge).
 
 ### What was checked for flows
 
-`normal` mode, different viscosities and speeds, error of velocity / pressure / temperature in percent. The flow is computed as in
-0.10.0, only the temperature has changed since then. Version 0.9.0 was computed
-at the same places of the same shapes; a dash means that it was not run for comparison or that the example had no temperature.
+`normal` mode, different viscosities and speeds, error of velocity / pressure / temperature in percent. In 0.20.0
+the Newton steps for flows were improved: at the same number of steps the errors are up to four times smaller. All versions were computed at the same
+places of the same shapes; a dash means that it was not run for comparison or that the example had no temperature.
 
-| Case | Re | 0.13.0 | 0.9.0 |
-| --- | --- | --- | --- |
-| Thin wing | 22 | 0.3 / 4.8 / – | 1.1 / 5.3 / – |
-| Thin wing, viscosity 5 times lower | 112 | 0.5 / 4.0 / – | – |
-| Tilted thin plate | 55 | 0.8 / 2.7 / 1.0 | 3.7 / 4.4 / 167 |
-| Square bar | 54 | 1.2 / 2.2 / 1.7 | 6.0 / 8.5 / 20 |
-| Two cylinders one behind the other | 51 | 0.3 / 0.6 / 0.5 | 0.3 / 0.5 / 3.2 |
-| Bank of several tubes | 45 | 1.3 / 1.3 / 1.8 | 8.4 / 15 / 152 |
-| Narrow gap in a partition | 20 | 2.2 / 1.8 / 1.9 | – |
-| Bend of a channel | 76 | 0.8 / 1.7 / 1.2 | 0.6 / 2.0 / 8.8 |
-| Step | 112 | 0.3 / 1.2 / 1.0 | 1.0 / 4.7 / 12 |
-| Tee, two outlets | 40 | 0.4 / 1.5 / 1.4 | 2.4 / 3.7 / 14 |
-| Mixing of two streams, two inlets | 39 | 0.5 / 0.6 / 0.3 | the file could not be read |
-| Contraction (nozzle) | 39 | 0.2 / 0.2 / 0.6 | 0.1 / 0.1 / 6.3 |
-| Moving wall | 40 | 0.0 / 0.1 / 0.0 | – |
-| Box with a moving lid | 50 | 1.5 / 1.0 / 1.2 | – |
-| Water, 10 mm channel with a hot pipe | 105 | 0.3 / 0.6 / 3.0 | 0.4 / 0.7 / 24 |
-| Air, 10 cm channel with a bar | 249 | 0.8 / 2.3 / 1.8 | 1.4 / 3.7 / 24 |
-| Only the outline in the file, no points inside | 53 | 0.6 / 1.4 / 1.6 | – |
+| Case | Re | 0.20.0 | 0.13.0 | 0.9.0 |
+| --- | --- | --- | --- | --- |
+| Thin wing | 22 | 0.2 / 2.0 / – | 0.3 / 4.8 / – | 1.1 / 5.3 / – |
+| Thin wing, viscosity 5 times lower | 112 | 0.2 / 1.7 / – | 0.5 / 4.0 / – | – |
+| Tilted thin plate | 55 | 0.5 / 1.7 / 1.1 | 0.8 / 2.7 / 1.0 | 3.7 / 4.4 / 167 |
+| Square bar | 54 | 0.7 / 0.8 / 1.4 | 1.2 / 2.2 / 1.7 | 6.0 / 8.5 / 20 |
+| Two cylinders one behind the other | 51 | 0.1 / 0.4 / 0.5 | 0.3 / 0.6 / 0.5 | 0.3 / 0.5 / 3.2 |
+| Bank of several tubes | 45 | 0.6 / 0.7 / 1.7 | 1.3 / 1.3 / 1.8 | 8.4 / 15 / 152 |
+| Narrow gap in a partition | 20 | 1.6 / 1.8 / 1.4 | 2.2 / 1.8 / 1.9 | – |
+| Bend of a channel | 76 | 0.5 / 1.0 / 1.1 | 0.8 / 1.7 / 1.2 | 0.6 / 2.0 / 8.8 |
+| Step | 112 | 0.2 / 1.1 / 0.9 | 0.3 / 1.2 / 1.0 | 1.0 / 4.7 / 12 |
+| Tee, two outlets | 40 | 0.2 / 0.3 / 1.4 | 0.4 / 1.5 / 1.4 | 2.4 / 3.7 / 14 |
+| Mixing of two streams, two inlets | 39 | 0.4 / 0.4 / 0.4 | 0.5 / 0.6 / 0.3 | the file could not be read |
+| Contraction (nozzle) | 39 | 0.1 / 0.2 / 0.6 | 0.2 / 0.2 / 0.6 | 0.1 / 0.1 / 6.3 |
+| Moving wall | 40 | 0.0 / 0.0 / 0.0 | 0.0 / 0.1 / 0.0 | – |
+| Box with a moving lid | 50 | 1.8 / 0.6 / 1.2 | 1.5 / 1.0 / 1.2 | – |
+| Water, 10 mm channel with a hot pipe | 105 | 0.2 / 0.4 / 3.1 | 0.3 / 0.6 / 3.0 | 0.4 / 0.7 / 24 |
+| Air, 10 cm channel with a bar | 249 | 0.4 / 1.1 / 1.6 | 0.8 / 2.3 / 1.8 | 1.4 / 3.7 / 24 |
+| Only the outline in the file, no points inside | 53 | 0.3 / 0.9 / 1.6 | 0.6 / 1.4 / 1.6 | – |
 
-Faster, flow only: the step at Re 450 0.3 / 2.0; the bend at Re 306 1.2 / 3.0; the wing at Re 337 1.1 / 5.3; the box with a lid
+Faster, flow only, version 0.13.0: the step at Re 450 0.3 / 2.0; the bend at Re 306 1.2 / 3.0; the wing at Re 337 1.1 / 5.3; the box with a lid
 at Re 400 1.8 / 1.5, at Re 600 2.1 / 1.4, at Re 1000 3.9 / 5.3 (where the reference calculation itself is already rough).
-3D shapes, version 0.13.0, `normal` mode:
+3D shapes, `normal` mode:
 
-| Case | Re | Velocity / pressure / temperature |
-| --- | --- | --- |
-| Round pipe | 13 | 0.3 / 0.6 / – |
-| Square channel | 12 | 0.3 / 1.0 / – |
-| Bend of a square channel | 32 | 1.3 / 1.3 / – |
-| Step | 29 | 1.8 / 2.2 / – |
-| Cube in the middle of a channel | 11 | 3.2 / 2.7 / – |
-| Cube on the floor of a channel | 19 | 2.7 / 4.5 / – |
-| Hot ball in a channel (the ready example) | 11 | 1.4 / 1.9 / 1.3 |
-| The same, viscosity and conductivity 10 times lower | 113 | 2.2 / 5.1 / 4.1 |
-| Cube-shaped box with a moving lid | 10 | 4.8 / 9.1 / – |
+| Case | Re | 0.20.0 | 0.13.0 |
+| --- | --- | --- | --- |
+| Round pipe | 13 | 0.2 / 0.6 / – | 0.3 / 0.6 / – |
+| Square channel | 12 | 0.2 / 0.7 / – | 0.3 / 1.0 / – |
+| Bend of a square channel | 32 | 1.2 / 1.6 / – | 1.3 / 1.3 / – |
+| Step | 29 | 1.0 / 1.2 / – | 1.8 / 2.2 / – |
+| Cube in the middle of a channel | 11 | 2.5 / 1.9 / – | 3.2 / 2.7 / – |
+| Cube on the floor of a channel | 19 | 2.4 / 3.1 / – | 2.7 / 4.5 / – |
+| Hot ball in a channel (the ready example) | 11 | 1.0 / 1.7 / 1.2 | 1.4 / 1.9 / 1.3 |
+| The same, viscosity and conductivity 10 times lower | 113 | 1.9 / 4.9 / 4.0 | 2.2 / 5.1 / 4.1 |
+| The same in `fast` mode | 113 | 3.8 / 6.4 / 5.2 | 5.3 / 9.3 / 6.9 |
+| Cube-shaped box with a moving lid | 10 | 4.5 / 8.1 / – | 4.8 / 9.1 / – |
 
-In 0.12.0 the faster ball had 3.6 / 6.5 / 8.5 and the box 6.4 / 9.8. For these two the reference calculation itself is not exact, so we also
-compared them with a finer one: around the ball the reference velocity is off by 0.4% and the pressure by 3%; for the box the errors
-against the finer calculation are 3.4 / 6.9 (5.3 / 7.1 in 0.12.0).
+For the faster ball and the box the reference calculation itself is not exact: compared with a finer one, around the ball the reference velocity is off
+by 0.4% and the pressure by 3%. In 0.13.0 the errors in the box against the finer calculation were 3.4 / 6.9.
 
 ### What was checked for warm fluid that rises
 
@@ -734,6 +755,16 @@ Error of velocity / pressure / temperature in percent, Prandtl number 0.71 (air)
 
 For the square at 1,000,000 most of the difference may come from the check: refined once more, its own velocity would change by about 2.4%.
 In the open shaft the largest errors are at the corners of the lower opening.
+
+3D shapes, version 0.20.0:
+
+| Case | Rayleigh number | `fast` | `normal` |
+| --- | --- | --- | --- |
+| Hot ball in a box of air 2 x 2 x 2 cm (the ready example) | 23,000 | 4.4 / 1.5 / 3.6 | 3.4 / 1.3 / 2.6 |
+| Cube, one side hot, one cold | 10,000 | 5.2 / 6.5 / 3.6 | 2.3 / 4.5 / 1.4 |
+| Shaft with a hot wall, open below and above | 8,000 | 1.1 / 5.3 / 4.9 | – |
+
+In the cube the reference calculation is itself 2% off, and in the shaft it is in doubt by 3%.
 
 The reference method itself was compared with published numbers for the square heated from the side (de Vahl Davis, 1983): the heat that crosses it differs
 by less than 0.5% for Rayleigh numbers from 1000 to 1,000,000.

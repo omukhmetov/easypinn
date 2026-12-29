@@ -123,12 +123,23 @@ def make_flow_template(folder=".", dimensions=2, quiet=False):
         print(text("template", points=points, conditions=conditions))
 
 
-def make_convection_template(folder=".", quiet=False):
+def make_convection_template(folder=".", quiet=False, dimensions=2):
     """Write points.csv and conditions.csv for FlowShape with expansion: a hot pipe in a cool closed box 2 x 2 cm.
 
     Nothing blows: the air itself rises above the pipe and sinks along the walls.
+    dimensions=3 makes a hot ball in the middle of a cube instead; there up is along z.
     """
+    if dimensions not in (2, 3):
+        fail("dimensions", value=repr(dimensions))
     points, conditions = _new_files(folder)
+    if dimensions == 3:
+        rows = _ball_in_box(1.0, 9, np.array([0.5, 0.5, 0.5]), lambda grid: np.full(len(grid), "box"))
+        _write(points, ["x", "y", "z", "group"], [[f"{0.02 * c:.5g}" for c in row[:-1]] + [row[-1]] for row in rows])
+        _write(conditions, ["group", "type", "value"], [
+            ("ball", "wall", ""), ("ball", "temperature", 50), ("box", "wall", ""), ("box", "temperature", 20)])
+        if not quiet:
+            print(text("template", points=points, conditions=conditions))
+        return
     size, radius, parts = 0.02, 0.004, 20
     center, step = np.array([size / 2, size / 2]), size / parts
     along = np.linspace(0, size, parts + 1)
@@ -148,20 +159,24 @@ def make_convection_template(folder=".", quiet=False):
 
 
 def _ball_in_channel():
-    center, radius, parts = np.array([0.7, 0.5, 0.5]), 0.2, 8
-    axes = [np.linspace(0, 2, 2 * parts + 1), *[np.linspace(0, 1, parts + 1)] * 2]
+    return _ball_in_box(2.0, 9, np.array([0.7, 0.5, 0.5]), lambda grid: np.where(
+        (np.minimum(grid[:, 1:], 1 - grid[:, 1:]) < 1e-9).any(1), "walls", np.where(grid[:, 0] < 1, "inlet", "outlet")))
+
+
+def _ball_in_box(length, count, center, name_of):
+    """Points of a box length x 1 x 1 around a ball. name_of: the groups of points on the outside of the box."""
+    radius, parts = 0.2, count - 1
+    axes = [np.linspace(0, length, round(length * parts) + 1), *[np.linspace(0, 1, count)] * 2]
     grid = np.stack(np.meshgrid(*axes, indexing="ij"), -1).reshape(-1, 3)
-    on_wall = (np.minimum(grid[:, 1:], 1 - grid[:, 1:]) < 1e-9).any(1)
-    at_end = (grid[:, 0] < 1e-9) | (grid[:, 0] > 2 - 1e-9)
-    names = np.where(on_wall, "walls", np.where(grid[:, 0] < 1, "inlet", "outlet"))
-    rows = [(*place, name) for place, name in zip(grid[on_wall | at_end], names[on_wall | at_end])]
-    for size, count, name in ((1.0, 60, "ball"), (1.3, 80, ""), (1.7, 110, "")):
+    outside = (np.minimum(grid, [length, 1, 1] - grid) < 1e-9).any(1)
+    rows = [(*place, name) for place, name in zip(grid[outside], name_of(grid[outside]))]
+    for size, many, name in ((1.0, 60, "ball"), (1.3, 80, ""), (1.7, 110, "")):
         # A spiral from pole to pole spreads points evenly over a ball.
-        number = np.arange(count) + 0.5
-        down, around = np.arccos(1 - 2 * number / count), np.pi * (1 + 5**0.5) * number
+        number = np.arange(many) + 0.5
+        down, around = np.arccos(1 - 2 * number / many), np.pi * (1 + 5**0.5) * number
         way = np.stack([np.cos(around) * np.sin(down), np.sin(around) * np.sin(down), np.cos(down)], 1)
         rows += [(*place, name) for place in center + size * radius * way]
-    inner = grid[~on_wall & ~at_end]
+    inner = grid[~outside]
     inner = inner + np.random.default_rng(0).uniform(-0.15, 0.15, inner.shape) / parts
     clear = np.linalg.norm(inner - center, axis=1) > 2.1 * radius
     return rows + [(*place, "") for place in inner[clear]]

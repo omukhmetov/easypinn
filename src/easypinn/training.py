@@ -105,6 +105,9 @@ SOLID_HEATING_QUALITY = {
     "high": replace(SOLID_HEAT_QUALITY["high"], points=7000),
 }
 ROUGH = torch.float32  # digits enough for the slopes that guide Newton's steps
+_NEAR, _TOGETHER = 256, 9600  # places for each thread of a processor, and groups for a graphics card, whose slopes are found together
+_WORSE = 0.5  # so much the loss may grow in the first step when only the numbers held during it are to blame, see hold()
+EVENLY = 0.1  # for flows, see train
 _REFRESH = 5  # after so many of Newton's steps the points are drawn again
 
 
@@ -240,14 +243,14 @@ def _products(d, bend, count):
 
 
 class _Separate:
-    """The same network with its own copy of the weights for every few places in a row.
+    """The same network for those who want to know how each miss depends on the weights, for every few places in a row apart.
 
-    One backward pass then tells for each of these groups apart how its miss
-    depends on the weights. `copies` keeps them after the network was asked.
+    It is asked once and answers as the network does, only with fewer digits. backward() then goes from the
+    answers back to the weights for all misses at once.
     """
 
     def __init__(self, network, together):
-        self._network, self._together, self.copies = network, together, None
+        self._network, self._together = network, together
 
     def with_second_derivatives(self, *inputs):
         return self._look(inputs, True)
@@ -257,22 +260,90 @@ class _Separate:
 
     def _look(self, inputs, bends):
         network, together = self._network, self._together
-        axes, count = len(inputs), len(inputs[0]) // together
-        kinds = axes + bends * axes * (axes + 1) // 2
-        self.copies = copies = [
-            part.detach().to(ROUGH).expand(count, *part.shape).clone().requires_grad_() for part in network.parameters()
-        ]
-        # Here groups come first and derivatives second, as batches of matrices.
-        h, d = network._entry(inputs, bends)
-        h = h.to(ROUGH).unflatten(0, (count, together))
-        d = d.to(ROUGH).unflatten(1, (count, together)).transpose(0, 1)
-        for number in range(len(network.layers)):
-            weight, bias = copies[2 * number].transpose(1, 2), copies[2 * number + 1]
-            h, d = h @ weight + bias[:, None, :], (d.flatten(1, 2) @ weight).unflatten(1, (kinds, together))
-            if number < len(network.layers) - 1:
-                h, slope, bend, _ = network.activation(h)
-                d = slope[:, None] * d + _products(d.transpose(0, 1), bend, axes).transpose(0, 1) if bends else slope[:, None] * d
-        return h.flatten(0, 1), d.transpose(0, 1).flatten(1, 2)
+        self._axes, self._bends = axes, bends = len(inputs), bends
+        # What the layers see: groups of places first, then the value and its derivatives one below the other.
+        self._seen, last = [], len(network.layers) - 1
+        with torch.no_grad():
+            h, d = network._entry(inputs, bends)
+            both = torch.cat([h[None], d]).to(ROUGH).unflatten(1, (-1, together)).transpose(0, 1)
+            for number, layer in enumerate(network.layers):
+                seen, both = both, both @ layer.weight.T.to(ROUGH)
+                both[:, 0] += layer.bias.to(ROUGH)
+                if number == last:
+                    self._seen.append((seen, None))
+                    break
+                h, slope, bend, third = network.activation(both[:, 0])
+                d = both[:, 1:]
+                self._seen.append((seen, (slope, bend, third, d)))
+                further = slope[:, None] * d
+                if bends:
+                    further = further + _products(d.transpose(0, 1), bend, axes).transpose(0, 1)
+                both = torch.cat([h[:, None], further], 1)
+        self.answer = both.requires_grad_()
+        both = both.transpose(0, 1).flatten(1, 2)
+        return both[0], both[1:]
+
+    def backward(self, table):
+        """How each number of the table, a row for each kind and a column for each group, depends on the weights: one below the other."""
+        kinds, groups = table.shape
+        out = torch.empty(groups, kinds, sum(part.numel() for part in self._network.parameters()), dtype=ROUGH)
+        for start, stop, rows in self.pieces(table):
+            out[start:stop] = rows
+        return out.transpose(0, 1).flatten(0, 1)
+
+    def pieces(self, table):
+        """The same for some groups at a time: from which group to which, and for each a row for each kind. The rows are written over by the next ones."""
+        pushes = torch.stack([torch.autograd.grad(row.sum(), self.answer, retain_graph=number < len(table) - 1, materialize_grads=True)[0]
+                              for number, row in enumerate(table)], 3)  # groups, value and derivatives, places, kinds, outputs
+        layers = list(self._network.layers)
+        sizes = [part.numel() for part in self._network.parameters()]
+        weights = [layer.weight.detach().to(ROUGH) for layer in layers]
+        card = pushes.device.type == "cuda"
+        at_once = _TOGETHER if card else max(_NEAR * torch.get_num_threads() // pushes.shape[2], 1)
+        spare = {}  # memory used again for each piece: new memory costs more time than the sums
+
+        def room(name, *shape):
+            if name not in spare or len(spare[name]) < shape[0]:
+                spare[name] = torch.zeros(shape, dtype=ROUGH)
+            return spare[name][: shape[0]]
+
+        for start in range(0, len(pushes), at_once):
+            push = pushes[start : start + at_once]
+            groups, inner, together, kinds, _ = push.shape
+            rows = room("rows", groups, kinds, sum(sizes))
+            for number in reversed(range(len(layers))):
+                seen, active = self._seen[number]
+                if active is not None:
+                    push = self._through(push, room((number, 0), *push.shape), *(part[start : start + at_once] for part in active))
+                seen = seen[start : start + at_once].reshape(groups, inner * together, -1)
+                found = seen.transpose(1, 2) @ push.reshape(groups, inner * together, -1)
+                place = sum(sizes[: 2 * number])
+                rows[:, :, place : place + sizes[2 * number]] = found.unflatten(2, (kinds, -1)).permute(0, 2, 3, 1).flatten(2)
+                place += sizes[2 * number]
+                rows[:, :, place : place + sizes[2 * number + 1]] = push[:, 0].sum(1)
+                if number:
+                    kept = {} if card else {"out": room((number, 1), *push.shape[:-1], weights[number].shape[1])}
+                    push = torch.matmul(push, weights[number], **kept)
+            yield start, start + groups, rows
+
+    def _through(self, push, before, slope, bend, third, d):
+        """From what comes out of a layer to what went into its activation."""
+        axes, slope, bend, third = self._axes, slope[:, :, None], bend[:, :, None], third[:, :, None]
+        torch.mul(slope[:, None], push, out=before)
+        value = before[:, 0]
+        bent = [bend * part[:, :, None] for part in d.unbind(1)]
+        for number, part in enumerate(bent):
+            value.addcmul_(part, push[:, 1 + number])
+        if self._bends:
+            place = 1 + axes
+            for i in range(axes):
+                for j in range(i, axes):
+                    given = push[:, place]
+                    before[:, 1 + i].addcmul_(bent[j], given)
+                    before[:, 1 + j].addcmul_(bent[i], given)
+                    value.addcmul_(third * (d[:, i] * d[:, j])[:, :, None], given)
+                    place += 1
+        return before
 
 
 def derivatives(function, first, second):
@@ -320,7 +391,7 @@ def watching(watcher):
         _watcher = before
 
 
-def train(make_residual, settings, seed, waviness=(1.0, 1.0), outputs=1, unknowns=0, begin=None, rise=0.5):
+def train(make_residual, settings, seed, waviness=(1.0, 1.0), outputs=1, unknowns=0, begin=None, rise=0.5, evenly=1.0):
     """Return a network trained by Adam, then L-BFGS, then Newton's steps, each if asked for.
 
     make_residual(*points) gives a function that says how far the equation
@@ -329,7 +400,9 @@ def train(make_residual, settings, seed, waviness=(1.0, 1.0), outputs=1, unknown
     many half-waves the answer has along each input. unknowns: how many numbers
     of the equation to find along the way; they are in network.unknown, from 0.
     begin(network) may set the first weights in its own way. rise: the part of Newton's
-    steps during which the hard part of the equation is switched on.
+    steps during which the hard part of the equation is switched on. evenly: the part of
+    their caution which is the same for all weights; the rest holds each weight back as much
+    as the misses depend on it. Flows are found better with little of the first.
 
     For Newton's steps the residual must be a list of parts, see balance.py; share,
     from 0 to 1, says how much of the hard part of the equation to count.
@@ -349,19 +422,19 @@ def train(make_residual, settings, seed, waviness=(1.0, 1.0), outputs=1, unknown
         network.unknown = torch.nn.Parameter(torch.zeros(unknowns, dtype=DTYPE))
     device = find_device(settings.device)
     if device.type == "cpu":
-        _optimize(network, make_residual, settings, seed, waviness, rise)
+        _optimize(network, make_residual, settings, seed, waviness, rise, evenly)
     else:
         network.to(device)
         try:
             with device:  # new tensors are made there
-                _optimize(network, make_residual, settings, seed, waviness, rise)
+                _optimize(network, make_residual, settings, seed, waviness, rise, evenly)
         except torch.cuda.OutOfMemoryError:
             fail("card_memory")
         network.to("cpu")
     return network.requires_grad_(False)
 
 
-def _optimize(network, make_residual, settings, seed, waviness, rise):
+def _optimize(network, make_residual, settings, seed, waviness, rise, evenly):
     residual = make_residual(*sample(settings.points, len(waviness), seed))
     parameters = list(network.parameters())
     targets = {"loss": settings.stop_loss, "residual": settings.stop_residual}
@@ -416,8 +489,11 @@ def _optimize(network, make_residual, settings, seed, waviness, rise):
         # L-BFGS may look at the loss more often than it makes steps.
         extra, done = max(done - planned, 0), planned
         gentle = round(rise * settings.newton_steps) if done == 0 else 0
-        _newton(network, lambda turn: make_residual(*sample(settings.points, len(waviness), seed + turn)),
-                settings.newton_steps, gentle, count, lambda *row: history.add(extra + done - 1, *row))
+        try:
+            _newton(network, lambda turn: make_residual(*sample(settings.points, len(waviness), seed + turn)),
+                    settings.newton_steps, gentle, evenly, count, lambda *row: history.add(extra + done - 1, *row))
+        finally:
+            _Held.step = None
     if _watcher:
         _watcher(total, total, history)
 
@@ -442,31 +518,24 @@ def _sizes(parts, squares):
     return {name: math.sqrt(size) for name, size in sizes.items()}
 
 
-def _size(parts, network, share):
+def _misses(parts, network, share):
     with torch.no_grad():
-        return float(sum(_squares(parts, network, share)))
+        return [part.misses(network, share) for part in parts]
 
 
-def _slopes(network, parts, share):
+def _slopes(network, parts, share, known=None):
     """The sum of the squares for each part, half the slope of their total along every weight, and the table of Newton's steps.
 
     How each miss depends on the weights is found with fewer digits, which is twice
-    as fast; the misses themselves are not.
+    as fast; the misses themselves are not. known: the misses of each part, if they were asked for before.
     """
     squares, push, square = [], 0.0, 0.0
-    for part in parts:
-        with torch.no_grad():
-            misses = part.misses(network, share)
+    for part, misses in zip(parts, known or _misses(parts, network, share)):
         slopes = 0.0
         for piece in range(part.pieces):
             separate = _Separate(network, part.together)
             table = part.compute(separate, share, piece)
-            found = []
-            for number, row in enumerate(table):
-                found.append(torch.cat([slope.flatten(1) for slope in torch.autograd.grad(
-                    row.sum(), separate.copies, retain_graph=number < len(table) - 1, materialize_grads=True
-                )], 1))
-            slopes = slopes + part.gather(piece, torch.cat(found))
+            slopes = slopes + part.collect(piece, separate, table)
         slopes = part.weigh(slopes)
         squares.append(float(misses @ misses))
         push = push + (slopes.T @ misses.to(ROUGH)).to(DTYPE)
@@ -474,7 +543,23 @@ def _slopes(network, parts, share):
     return squares, push, square
 
 
-def _newton(network, draw, steps, gentle, count, note):
+class _Held:
+    """Numbers that stay as they were at the beginning of one of Newton's steps, see hold()."""
+
+    step, used = None, False  # no step: nothing is held
+
+
+def hold(kept, piece, numbers):
+    """numbers, taken as given during one of Newton's steps although they depend on the network. kept: an empty table to remember them in."""
+    if _Held.step is None:
+        return numbers
+    if kept.get(piece, (None,))[0] != _Held.step:
+        kept[piece] = _Held.step, numbers.detach()
+        _Held.used = True
+    return kept[piece][1]
+
+
+def _newton(network, draw, steps, gentle, evenly, count, note):
     """Levenberg-Marquardt: solve for the weights as if every miss were linear in them.
 
     draw(turn) gives the parts for a new set of points. During the first `gentle`
@@ -484,33 +569,44 @@ def _newton(network, draw, steps, gentle, count, note):
     """
     parameters = list(network.parameters())
     caution = 1e-2
+    _Held.used = False
     for step in range(steps):
         count()
         if step % _REFRESH == 0:
             parts = draw(step // _REFRESH)
-            share = min(1.0, 0.05 + step / gentle) if gentle else 1.0
-        squares, push, square = _slopes(network, parts, share)
+            share, known = min(1.0, 0.05 + step / gentle) if gentle else 1.0, None
+        _Held.step = object()
+        squares, push, square = _slopes(network, parts, share, known)
         loss = sum(squares)
         if note("newton" if share == 1 else "start", loss, _sizes(parts, squares)):
             break
         if loss < 1e-8 and share == 1:
             break
-        usual = square.diagonal().mean()
+        each = square.diagonal()
+        held = evenly * each.mean() + (1 - evenly) * each
         before = torch.nn.utils.parameters_to_vector(parameters).detach().clone()
         for _ in range(10):
             careful = square.clone()
-            careful.diagonal().add_(caution * usual)
+            careful.diagonal().add_(caution * held)
             factor, trouble = torch.linalg.cholesky_ex(careful)
             if not trouble:
                 move = torch.cholesky_solve(push[:, None], factor)[:, 0]
                 torch.nn.utils.vector_to_parameters(before - move, parameters)
-                if _size(parts, network, share) < loss:
+                known = _misses(parts, network, share)
+                good = sum(float(part @ part) for part in known) < loss
+                if good and _Held.used:  # what was held changes now, which may undo the step a little at first, but less and less
+                    now, _Held.step = _Held.step, None
+                    known = _misses(parts, network, share)
+                    good, _Held.step = sum(float(part @ part) for part in known) < (1 + _WORSE * (1 - step / steps)) * loss, now
+                if good:
                     caution = max(caution / 3, 1e-7)
                     break
             caution *= 4
         else:
             torch.nn.utils.vector_to_parameters(before, parameters)
+            known = None
     else:
+        _Held.step = None
         with torch.no_grad():
             squares = [float(square) for square in _squares(parts, network, share)]
         count()

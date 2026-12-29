@@ -39,6 +39,7 @@ _SENSOR_COLUMNS = {
 }
 
 
+_MANY = np.array([[a, b, 5 - a - b] for a in range(6) for b in range(6 - a)]) / 5 * 0.9 + 0.1 / 3  # 21 places on a triangle
 _BALANCE = 10.0  # how much the balance of heat counts
 SENSOR_WEIGHT = 30.0  # how much more a miss at a sensor counts than one in the equation
 CARRIED_OUTLINE = 3.0  # how much more a miss on the outline counts, for heat in a flow
@@ -570,20 +571,26 @@ class PoissonShape(PointsInside, Problem):
         smooth = self._middle + self._scale * network(*self._to_unit(*place))
         return smooth + self._sharp(*place)[0] if self._jumps or self._ramps else smooth
 
-    def _held_places(self, groups=None):
+    def _held_places(self, groups=None, spots=None):
         """Places with fixed values: inside the faces of each group and between groups, and lone points.
 
-        groups: other values than usual, several for each node.
+        groups: other values than usual, several for each node. spots: where on each face, as shares of its corners.
         """
         size = self.geometry.dimensions
         near, rest = (0.75, 0.25) if size == 2 else (2 / 3, 1 / 6)
         shares = np.full((size, size), rest) + (near - rest) * np.eye(size)
+        close = np.unique(self._gaps()) if size == 3 and spots is None else []
         places, wanted = [], []
-        for group, faces in zip(groups or self._value_groups, self._group_faces):
-            if len(faces):
+        for group, whole in zip(groups or self._value_groups, self._group_faces):
+            # In a solid shape there are more places next to a jump of the temperature.
+            by_jump = np.isin(whole, close).any(1) if len(whole) else np.zeros(0, bool)
+            for faces, shares_now in ((whole[~by_jump], shares if spots is None else spots), (whole[by_jump], _MANY)):
+                if not len(faces):
+                    continue
                 corner_values = np.array([[group[node] for node in face] for face in faces.tolist()], float)
-                places.append((shares @ self.geometry.nodes[faces]).reshape(-1, size))
-                wanted.append(np.einsum("fi...,pi->fp...", corner_values, shares).reshape(-1, *corner_values.shape[2:]))
+                places.append((shares_now @ self.geometry.nodes[faces]).reshape(-1, size))
+                wanted.append(np.einsum("fi...,pi->fp...", corner_values, shares_now).reshape(-1, *corner_values.shape[2:]))
+            faces = whole
             lone = sorted(group.keys() - set(faces.ravel().tolist()))
             places.append(self.geometry.nodes[lone])
             wanted.append(np.array([group[i] for i in lone], float).reshape(-1, *np.shape(next(iter(group.values()), 0.0))))

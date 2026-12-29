@@ -10,17 +10,27 @@ import math
 import numpy as np
 from scipy.sparse import coo_matrix, diags
 
-from .mesh import measures
-from .solid_fluid import _PLACES, _WEIGHTS, _directions, _exact, _quadratic
+from .mesh import face_sizes, measures
+from .warm_fluid import STRAIGHT
+from .solid_fluid import _PAIRS, _PLACES, _WEIGHTS, _directions, _exact, _quadratic
 
 _COURANT = 1.0
 _LOOK = 10
+# Six places on a triangle that are exact for functions of the fourth degree, and the shares of corners and side middles there.
+_A, _B = 0.445948490915965, 0.091576213509771
+_ON = np.array([[1 - 2 * s if k == j else s for k in range(3)] for s in (_A, _B) for j in range(3)])
+_FACE_WEIGHTS = np.repeat([0.223381589678011, 0.109951743655322], 3)
+_ON_FACE = np.concatenate([_ON * (2 * _ON - 1), np.stack([4 * _ON[:, i] * _ON[:, j] for i, j in ((0, 1), (0, 2), (1, 2))], 1)], 1)
 
 
 class MovingSolidFluid:
     """The equations on one set of tetrahedra, in natural units, see MovingFluid for the arguments."""
 
-    def __init__(self, nodes, cells, middle, count, friction, held, held_at, closed, heat=None):
+    def __init__(self, nodes, cells, middle, count, friction, held, held_at, closed, heat=None, openings=None):
+        self._openings = None
+        if openings is not None and len(openings[0]):
+            numbers, normals = openings  # of corners and side middles of the faces where fluid may leave or come in
+            self._openings = numbers, normals, _ON_FACE, face_sizes(nodes, numbers[:, :3])[:, None] * _FACE_WEIGHTS
         size = measures(nodes, cells)
         good = size > 1e-9 * np.median(size)
         cells, middle, size = cells[good], middle[good], size[good]
@@ -62,25 +72,43 @@ class MovingSolidFluid:
         along = np.einsum("tqa,tqai->tqi", here, self._bent, optimize=True) * self._weight[:, :, None]
         return self._gather(np.einsum("qi,tqj->tij", self._hat, along, optimize=True))
 
+    courant = _COURANT  # how much of a cell the fluid may pass in a step
+
     def _longest(self, velocity):
         fast = np.quantile(np.abs(np.einsum("tia,tak->tik", velocity[self._full[:, :4]], self._slopes)).max((1, 2)), 0.95)
-        return _COURANT / max(2 * fast, 1e-300)
+        return self.courant / max(2 * fast, 1e-300)
 
-    def _flow(self, block, pace, right, given, guess):
+    def _comes_in(self, velocity):
+        """What fluid that comes in through an opening pays, see MovingFluid."""
+        numbers, normals, hat, weight = self._openings
+        comes = np.minimum(np.einsum("qi,eia,ea->eq", hat, velocity[numbers], normals), 0)
+        where = np.repeat(numbers, 6, axis=1).ravel(), np.tile(numbers, 6).ravel()
+
+        def table(much):
+            return coo_matrix((np.einsum("e,eq,eq,qi,qj->eij", much, weight, -comes, hat, hat, optimize=True).ravel(), where), (self._count,) * 2).tocsr()
+
+        flat = np.eye(3) - normals[:, :, None] * normals[:, None]
+        return [[table(np.eye(3)[a, b] / 2 + flat[:, a, b] * (STRAIGHT - 0.5)) for b in range(3)] for a in range(3)], table(np.ones(len(numbers)))
+
+    def _flow(self, block, pace, right, given, guess, opened=None):
         """Velocity and pressure at the end of a step."""
         inside, moving = self._inside, len(self._inside)
         rows = block.tocsr()[inside]
         inner, outer = rows[:, inside], rows[:, self._held]
-        wanted = np.concatenate([(right[inside] - outer @ given).T.ravel(), -sum(part @ given[:, a] for a, part in enumerate(self._from_held))])
+        wall = np.stack([sum(opened[a][b][inside][:, self._held] @ given[:, b] for b in range(3)) for a in range(3)], 1) if opened else 0.0
+        opened = opened and [[part[inside][:, inside] for part in row] for row in opened]
+        wanted = np.concatenate([(right[inside] - outer @ given - wall).T.ravel(), -sum(part @ given[:, a] for a, part in enumerate(self._from_held))])
         if self._closed:
             wanted[3 * moving :] -= wanted[3 * moving :].mean()
 
         def times(both):
             u, p = both[: 3 * moving].reshape(3, moving), both[3 * moving :]
             sides = (inner @ u.T).T + np.stack([pull @ p for pull in self._pulls])
+            if opened:
+                sides += np.stack([sum(part @ one for part, one in zip(row, u)) for row in opened])
             return np.concatenate([sides.ravel(), sum(give @ part for give, part in zip(self._gives, u))])
 
-        solved = _calm(inner)
+        solved = _calm(inner if not opened else inner + sum(opened[a][a] for a in range(3)))
 
         def helped(miss):
             leaks = miss[3 * moving :]
@@ -140,11 +168,15 @@ class MovingSolidFluid:
                 moment += step
                 expected, pace = (1 + ratio) * now - ratio * before, (1 + 2 * ratio) / (1 + ratio) / step
                 stays, new = pace * self._mass + self._carries(expected[:, :3]), np.zeros_like(now)
+                opened, brings = None, 0.0 * self._mass
+                if self._openings:
+                    opened, brings = self._comes_in(expected[:, :3])
+                    right[:, 3] += heat["rest"] * np.asarray(brings.sum(1)).ravel()
                 if heat:
-                    new[:, 3] = self._warmth(stays + self._leads, right[:, 3] + heat["enters_at"](moment), heat["warm_at"](moment), expected[:, 3])
+                    new[:, 3] = self._warmth(stays + self._leads + brings, right[:, 3] + heat["enters_at"](moment), heat["warm_at"](moment), expected[:, 3])
                     if heat["lift"]:
-                        right[:, 1] += heat["lift"] * (self._mass @ (new[:, 3] - heat["rest"]))
-                new[:, :3], pressure = self._flow(stays + self._drag, pace, right[:, :3], self._held_at(moment), (expected[:, :3], pressure))
+                        right[:, 2] += heat["lift"] * (self._mass @ (new[:, 3] - heat["rest"]))
+                new[:, :3], pressure = self._flow(stays + self._drag, pace, right[:, :3], self._held_at(moment), (expected[:, :3], pressure), opened)
                 before, now, last, self.taken = now, new, step, self.taken + 1
                 if not np.isfinite(now).all() or np.abs(now[:, :3]).max() > 1e3:
                     return None

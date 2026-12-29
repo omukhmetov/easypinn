@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from pretend_card import pretend_card
 
-from easypinn import EasyPinnError, FlowShape, Geometry, make_convection_template, make_flow_template, mesh
+from easypinn import EasyPinnError, FlowShape, Geometry, make_convection_template, mesh
 from easypinn.warm_flow import WarmFlow
 from easypinn.warm_fluid import WarmFluid
 
@@ -137,7 +137,7 @@ def test_the_card_gives_the_answer_of_the_processor(box, conditions, height, mon
     assert result.error == pytest.approx(usual.error, rel=1e-6)
 
 
-def test_mistakes_are_explained(tmp_path, box):
+def test_mistakes_are_explained(box):
     file = box(8)
     with pytest.raises(EasyPinnError, match="temperatures are needed"):
         _problem(file, {"left": {"velocity_y": 1}}, 1e3)
@@ -147,9 +147,6 @@ def test_mistakes_are_explained(tmp_path, box):
     assert _problem(file, open_shape, 1e3, outside_temperature=0.25)._rest == 0.25
     with pytest.raises(EasyPinnError, match="one network"):
         _problem(file, SIDES, 1e3).solve("fast", heat={"neurons": 8})
-    make_flow_template(tmp_path / "ball", dimensions=3, quiet=True)
-    with pytest.raises(EasyPinnError, match="flat shapes"):
-        FlowShape(tmp_path / "ball/points.csv", tmp_path / "ball/conditions.csv", viscosity=0.1, conductivity=0.1, expansion=0.01)
 
 
 def test_the_user_learns_how_strongly_the_fluid_rises(box, capsys, tmp_path):

@@ -56,6 +56,7 @@ SOLID_FLOW_EXAMPLE = (lambda folder, quiet: make_flow_template(folder, dimension
 CONVECTION_EXAMPLE = (make_convection_template, {
     "viscosity": "0.000018", "density": "1.2", "conductivity": "0.026", "heat_capacity": "1005", "expansion": "0.0032", "gravity": "9.81",
 })
+SOLID_CONVECTION_EXAMPLE = (lambda folder, quiet: make_convection_template(folder, quiet, dimensions=3), CONVECTION_EXAMPLE[1])
 SENSOR_EXAMPLE = (make_sensor_template, {"conductivity": "?", "source": "0"})
 # A steel plate around a pipe that suddenly becomes hot.
 HEATING_EXAMPLE = (lambda folder, quiet: make_template(folder, dimensions=2, quiet=quiet), {
@@ -67,11 +68,12 @@ CARRIED_HEATING_EXAMPLE = (make_channel_template, EXAMPLES["carried"][1] | {"ini
 MOVING_FLOW_EXAMPLE = (make_flow_template, EXAMPLES["flow"][1] | {"initial": "20", "time": "4", "time_unit": "s"})
 MOVING_SOLID_FLOW_EXAMPLE = (SOLID_FLOW_EXAMPLE[0], SOLID_FLOW_EXAMPLE[1] | {"initial": "20", "time": "2", "time_unit": "s"})
 MOVING_CONVECTION_EXAMPLE = (make_convection_template, CONVECTION_EXAMPLE[1] | {"initial": "20", "time": "2", "time_unit": "s"})
+MOVING_SOLID_CONVECTION_EXAMPLE = (SOLID_CONVECTION_EXAMPLE[0], MOVING_CONVECTION_EXAMPLE[1])
 FLOW_SENSOR_EXAMPLE = (lambda folder, quiet: make_sensor_template(folder, quiet, flow=True), EXAMPLES["flow"][1] | {"viscosity": "0.05", "conductivity": "?"})
 MOVING_FLOW_SENSOR_EXAMPLE = (lambda folder, quiet: make_sensor_template(folder, quiet, over_time=True, flow=True), MOVING_FLOW_EXAMPLE[1] | {"viscosity": "0.05", "conductivity": "?"})
 SENSOR_HEATING_EXAMPLE = (lambda folder, quiet: make_sensor_template(folder, quiet, over_time=True), HEATING_EXAMPLE[1] | {"conductivity": "?"})
 _UNITS = {"s": 1, "min": 60, "h": 3600}
-_TASKS = {**EXAMPLES, "heating": HEATING_EXAMPLE, "carried_heating": CARRIED_HEATING_EXAMPLE, "solid_flow": SOLID_FLOW_EXAMPLE, "convection": CONVECTION_EXAMPLE,
+_TASKS = {**EXAMPLES, "heating": HEATING_EXAMPLE, "carried_heating": CARRIED_HEATING_EXAMPLE, "solid_flow": SOLID_FLOW_EXAMPLE, "convection": CONVECTION_EXAMPLE, "solid_convection": SOLID_CONVECTION_EXAMPLE, "moving_solid_convection": MOVING_SOLID_CONVECTION_EXAMPLE,
           "moving_flow": MOVING_FLOW_EXAMPLE, "moving_convection": MOVING_CONVECTION_EXAMPLE, "moving_solid_flow": MOVING_SOLID_FLOW_EXAMPLE, "sensors": SENSOR_EXAMPLE, "timed_sensors": SENSOR_HEATING_EXAMPLE,
           "flow_sensors": FLOW_SENSOR_EXAMPLE, "moving_flow_sensors": MOVING_FLOW_SENSOR_EXAMPLE}  # "sensors" is the task "solid" with measurements
 

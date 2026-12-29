@@ -20,7 +20,7 @@ from .problem import Problem
 from .result import FlowResult
 from .shape import COLUMNS, Flux, PointsInside, PoissonShape
 from .tables import Table
-from .training import FLOW_QUALITY, train
+from .training import EVENLY, FLOW_QUALITY, train
 
 _TYPES = {
     "speed": "speed", "скорость": "speed",
@@ -74,7 +74,6 @@ def read_flow_conditions(file):
         except ValueError:
             chosen[kind] = cell  # a formula such as 0.1*(1-y^2)
     return conditions
-
 
 # What the check of the flow leaves behind.
 _CHECKS = {"_pressure_places", "_sharp_places", "_sharpest", "_used", "_growth", "_reference_doubt", "_reference_temperature"}
@@ -232,13 +231,13 @@ class FlowShape(PointsInside, Problem):
         if not heat:
             fail("rises_without_heat")
         solid = self.geometry.dimensions == 3
-        if solid and expansion is not None:
-            fail("rises_flat_only")
         if conductivity is None:
             fail("no_conductivity")
         self.conductivity, self._heat = number("conductivity", conductivity, positive=True), heat
-        if solid:
+        if solid and self.time_dependent:
             from .moving_solid_flow import MovingWarmSolidFlow as WarmFlow
+        elif solid:
+            from .warm_solid_flow import WarmSolidFlow as WarmFlow
         elif self.time_dependent:
             from .moving_flow import MovingWarmFlow as WarmFlow
         self.__class__ = WarmFlow
@@ -286,7 +285,7 @@ class FlowShape(PointsInside, Problem):
         if known is None:
             reference = self._reference()
             network = train(partial(self._make_residual, **extra), settings, seed, self._waviness, outputs=self._outputs,
-                            begin=self._begin, rise=self._rise)
+                            begin=self._begin, rise=self._rise, evenly=EVENLY)
             reference = self._same_flow(network, reference)
             known = self._found_flow = network, reference, {name: value for name, value in vars(self).items() if name in _CHECKS}
         network, reference, checks = known

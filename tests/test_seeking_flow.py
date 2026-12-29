@@ -4,7 +4,9 @@ import numpy as np
 import pytest
 
 from easypinn import EasyPinnError, FlowShape, make_sensor_template
+from easypinn.messages import fail
 from easypinn.moving_flow import MovingFlow
+from easypinn.seeking import Search
 
 FLUID = {"viscosity": 0.05, "density": 1, "heat_capacity": 1}
 HEATED = {"left": {"speed": "6*y*(1-y)", "temperature": 20}, "right": {"outlet": True},
@@ -93,3 +95,12 @@ def test_example_and_what_is_refused(files, tmp_path):
     for wrong in ({"conductivity": "?"}, {"conductivity": 0.05, "sensors": tmp_path / "sensors.csv"}):
         with pytest.raises(EasyPinnError):
             FlowShape(**given, **wrong)
+
+
+def test_values_without_an_answer_are_passed_over():
+    def ways(value):
+        if value < 0:
+            fail("never_settles", value="1e+07")
+        return np.array([value, 2 * value])
+
+    assert Search._miss(ways, -1, np.array([1, 2])) == np.inf and Search._miss(ways, 1, np.array([1, 2])) == 0

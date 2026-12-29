@@ -1,4 +1,4 @@
-"""WarmFlow: a flat flow that heat itself keeps moving, because warm fluid is lighter and rises.
+"""WarmFlow: a flow that heat itself keeps moving, because warm fluid is lighter and rises.
 
 One network finds the flow, the pressure and the temperature together, since each depends on the others.
 """
@@ -11,18 +11,24 @@ import numpy as np
 import torch
 
 from . import mesh
-from .balance import AT_ONCE, Balance, Part
+from .balance import Balance, Part
 from .fluid import _PAIRS
 from .flow import _ON_EDGE, FlowShape, _part_of, _tensor
 from .messages import fail, text
 from .result import relative_error
 from .shape import CARRIED_OUTLINE
 from .shape import _BALANCE as _HEAT_BALANCE
+from .training import hold
 from .warm_fluid import STRAIGHT, WarmFluid, lean
 
 _STRONG = 5e4  # Rayleigh number from which training takes longer
 _DIFFERENT = 0.1  # with a larger miss the network may have found another flow than the check
 _CALM = 1000.0  # Rayleigh number up to which the flow is slow and hardly changes the temperature
+
+
+def _on_edges(ends):
+    """Three places on each edge, as in flow.py."""
+    return (ends[:, None, 0] * (1 - _ON_EDGE)[:, None] + ends[:, None, 1] * _ON_EDGE[:, None]).reshape(-1, 2)
 
 
 class WarmFlow(FlowShape):
@@ -36,20 +42,22 @@ class WarmFlow(FlowShape):
     _least = 0.1
     _alone = False  # whether the flow is looked at without the temperature
     _outputs = 3  # of the network: stream function, pressure and temperature
+    _longer = 1.5, 2.5  # how many times more steps than without heat, for weak and strong heating
+    _link = (0, 1, 3), (1, 2, 4)  # rows of the forces for each axis, the last one is the lift
 
     def _read_settings(self, quality, network_settings):
         settings, extra = super()._read_settings(quality, network_settings)
         # Flow and temperature depend on each other, and at strong heating thin warm layers appear.
         if "newton_steps" not in network_settings:
-            settings = replace(settings, newton_steps=round((2.5 if self.rayleigh > _STRONG else 1.5) * settings.newton_steps))
+            settings = replace(settings, newton_steps=round(self._longer[int(self.rayleigh > _STRONG)] * settings.newton_steps))
         return settings, extra
 
     def _usual_speed(self):
         """Roughly how fast the warm fluid rises, unless something else moves it faster."""
         self._warm = warm = self._heat_type(self._heat_shape(), self._heat, conductivity=self.conductivity, velocity=(0,) * self.geometry.dimensions,
                                             density=self.density, heat_capacity=self.heat_capacity, **self._times())
-        width = 2 * mesh.measures(self._shape.nodes, self._shape.cells).sum() / mesh.face_sizes(self._shape.nodes, self._shape.faces).sum()
-        height, spread = self._extent[1], self.conductivity / (self.density * self.heat_capacity)
+        width = self.geometry.dimensions * mesh.measures(self._shape.nodes, self._shape.cells).sum() / mesh.face_sizes(self._shape.nodes, self._shape.faces).sum()
+        height, spread = self._extent[-1], self.conductivity / (self.density * self.heat_capacity)
         self._lift = self.density * self.gravity * self.expansion  # force per volume of one degree
         fall = self.gravity * self.expansion * warm._scale
         thick = self.viscosity / self.density
@@ -83,7 +91,7 @@ class WarmFlow(FlowShape):
         return {}
 
     def _prepare(self):
-        self._pressure = max(self._pressure, self._lift * self._warm._scale * self._extent[1] / 4)
+        self._pressure = max(self._pressure, self._lift * self._warm._scale * self._extent[-1] / 4)
 
     def _between(self):
         return self._warm._between()
@@ -93,7 +101,7 @@ class WarmFlow(FlowShape):
                                        passes_weight=passes_weight, outlet_weight=outlet_weight, placing=placing)
         if self._alone:
             return parts
-        cells, spots = self._cells, self._spots
+        cells, spots, axes, at_once = self._cells, self._spots, self.geometry.dimensions, self._cells.at_once
         warm, width = self._warm, self._width
         places = _tensor(cells.places.T)
         known, slopes = torch.zeros_like(places[0]), torch.zeros_like(places)
@@ -107,36 +115,38 @@ class WarmFlow(FlowShape):
 
         def ask(network, piece):
             cut = balance.cuts[piece]
-            at = slice(AT_ONCE * cut[0], AT_ONCE * (cut[-1] + 1))
+            at = slice(at_once * cut[0], at_once * (cut[-1] + 1))
             now, d = network.with_second_derivatives(*spots[:, at])
             return at, now, d
 
-        plain = parts[0].compute
+        plain, kept = parts[0].compute, {}
 
         def forces(network, share, piece):
             """The forces as without heat, and the lift, with a minus."""
             at, now, d = ask(network, piece)
             pushed = plain(_Told(now, d), share, piece)
-            up = share * (above[at] + lift * warm._scale * now[:, 2])
-            up = up.unflatten(0, (-1, AT_ONCE)).mean(1)
-            return torch.cat([pushed, -lean(share) * up[None], -up[None]])
+            # In 3D the forces must not bend the temperature: it then learns from its own equation alone, and much sooner.
+            felt = hold(kept, piece, now[:, -1]) if axes == 3 else now[:, -1]
+            up = share * (above[at] + lift * warm._scale * felt)
+            up = up.unflatten(0, (-1, at_once)).mean(1)
+            aside = [-part * lean(share) * up for part in (1, 0.6)[: axes - 1]]
+            return torch.cat([pushed, torch.stack([*aside, -up])])
 
         def heat(network, share, piece):
             at, _, d = ask(network, piece)
-            along = [d[k, :, 2] * ratio[k] + slopes[k, at] for k in range(2)]
-            u, v = d[1, :, 0] * ratio[1], -d[0, :, 0] * ratio[0]
-            lost = share * drift * (u * along[0] + v * along[1])
-            return torch.stack([*along, lost]).unflatten(1, (-1, AT_ONCE)).mean(2)
+            along = [d[k, :, -1] * ratio[k] + slopes[k, at] for k in range(axes)]
+            lost = share * drift * sum(speed * slope for speed, slope in zip(self._speeds(d), along))
+            return torch.stack([*along, lost]).unflatten(1, (-1, at_once)).mean(2)
 
         strength = parts[0].strength
-        balance = Balance(forces, "forces", cells, np.arange(cells.border + cells.between), width, strength, ((0, 1, 3), (1, 2, 4)), True)
+        balance = Balance(forces, "forces", cells, np.arange(cells.border + cells.between), width, strength, self._link, True)
         with torch.no_grad():
             _, d = self._network.with_second_derivatives(*spots)
-            carried = torch.stack([d[1, :, 0] * ratio[1], -d[0, :, 0] * ratio[0]]) * drift
+            carried = torch.stack(self._speeds(d)) * drift
         load = np.zeros(len(cells.nodes))
         shape = self.geometry
         for faces, flux in warm._fluxes:
-            enters = flux * width**2 / warm._scale * mesh.face_sizes(shape.nodes, faces) / 2
+            enters = flux * width**2 / warm._scale * mesh.face_sizes(shape.nodes, faces) / axes
             np.add.at(load, cells.numbers[faces], -enters[:, None])
         held = cells.numbers[np.fromiter(warm._fixed, int)]
         held = np.concatenate([held[held >= 0], cells.border + np.arange(len(self._between()))])
@@ -144,8 +154,8 @@ class WarmFlow(FlowShape):
         # should only leave there: the balance alone then says that the heat goes along with it.
         asked = self._free_heat if self.expansion else self._free_heat[:0]
         held = np.concatenate([held, cells.numbers[shape.faces[asked]].ravel()])
-        warmth = Balance(heat, "equation", cells, held, width, _HEAT_BALANCE * equation_weight, ((0, 1, 2),), True, load,
-                         carried.unflatten(1, (-1, AT_ONCE)).mean(2).cpu().numpy())
+        warmth = Balance(heat, "equation", cells, held, width, _HEAT_BALANCE * equation_weight, (tuple(range(axes + 1)),), True, load,
+                         carried.unflatten(1, (-1, at_once)).mean(2).cpu().numpy())
 
         there, wanted = warm._held_places()
         fixed = self._to_unit(*_tensor(there.T))
@@ -155,7 +165,7 @@ class WarmFlow(FlowShape):
         weight = CARRIED_OUTLINE * outline_weight / self._extra_settings["outline_weight"]
 
         def given(network, share, piece):
-            return weight * (network.with_second_derivatives(*fixed)[0][:, 2] - wanted)[None] / math.sqrt(len(wanted))
+            return weight * (network.with_second_derivatives(*fixed)[0][:, -1] - wanted)[None] / math.sqrt(len(wanted))
 
         parts = [balance, *parts[1:], warmth, Part(given, "warmth", weight)]
         if not len(self._open):
@@ -163,11 +173,12 @@ class WarmFlow(FlowShape):
 
         inertia = self.density * self._speed**2 / self._force
         pushes, there = parts[3], self._open_places(self._open)
-        outward, leaving = _tensor(np.repeat(shape.normals[self._open], len(_ON_EDGE), axis=0).T), parts[3].strength
+        outward, leaving = _tensor(np.repeat(shape.normals[self._open], 3, axis=0).T), parts[3].strength
+        counts = self._open_counts()
 
         def comes_in(d, outward):
             """Velocity, and how fast the fluid comes in, as a negative number."""
-            flow = torch.stack([d[1, :, 0] * ratio[1], -d[0, :, 0] * ratio[0]])
+            flow = torch.stack(self._speeds(d))
             return flow, (flow * outward).sum(0).clamp(max=0)
 
         def leaves(network, share, piece):
@@ -176,7 +187,7 @@ class WarmFlow(FlowShape):
             flow, comes = comes_in(d, outward)
             straight = (flow * outward).sum(0) * outward
             held_back = share * inertia * comes * (straight / 2 + STRAIGHT * (flow - straight))
-            miss = pushes.compute(_Told(now, d), share, piece) - leaving * held_back / math.sqrt(outward.numel())
+            miss = pushes.compute(_Told(now, d), share, piece) - leaving * held_back * counts
             # Along the opening the resistance is large: divided by it, so that it does not drown the rest.
             across = (miss * outward).sum(0) * outward
             return across + (miss - across) / (1 + STRAIGHT * share * inertia * comes.detach().abs())
@@ -191,13 +202,13 @@ class WarmFlow(FlowShape):
             beside = np.array(beside, int)
             asks = np.concatenate([asked, beside])
             through = np.array([0.0] * len(asked) + [fluxes.get(tuple(sorted(shape.faces[k].tolist())), 0.0) for k in beside])
-            through = _tensor(np.repeat(through, len(_ON_EDGE))) * width / warm._scale
+            through = _tensor(np.repeat(through, 3)) * width / warm._scale
             spots_there = self._open_places(asks)
-            normal = _tensor(np.repeat(shape.normals[asks], len(_ON_EDGE), axis=0).T)
+            normal = _tensor(np.repeat(shape.normals[asks], 3, axis=0).T)
             ends = shape.nodes[shape.faces[asks]]
             sharp = [torch.zeros_like(normal[0]), torch.zeros_like(normal)]
             if warm._jumps or warm._ramps:
-                value, slope = warm._sharp(*_tensor(_on_edges(ends).T))
+                value, slope = warm._sharp(*_tensor(self._on_faces(ends).T))
                 sharp = [value / warm._scale, torch.stack(slope) * width / warm._scale]
             outside = (self._rest - warm._middle) / warm._scale
 
@@ -205,16 +216,27 @@ class WarmFlow(FlowShape):
                 """Fluid that leaves keeps its temperature, fluid that comes in has the one outside."""
                 now, d = network.with_second_derivatives(*spots_there)
                 _, comes = comes_in(d, normal)
-                across = sum((d[k, :, 2] * ratio[k] + sharp[1][k]) * normal[k] for k in range(2))
+                across = sum((d[k, :, -1] * ratio[k] + sharp[1][k]) * normal[k] for k in range(axes))
                 # Divided by the larger of both, so that neither drowns the other.
-                miss = across - share * (through + drift * comes * (now[:, 2] + sharp[0] - outside))
+                miss = across - share * (through + drift * comes * (now[:, -1] + sharp[0] - outside))
                 return leaving * miss[None] / math.sqrt(normal.shape[1]) / (1 + share * drift * comes.detach().abs())
 
             parts.append(Part(brings, "leaves_warm", leaving))
         return parts
 
+    def _speeds(self, slopes):
+        """The velocity in the usual speed, from the derivatives of what the network says."""
+        across, up = (self._width / self._extent).tolist()
+        return [slopes[1, :, 0] * up, -slopes[0, :, 0] * across]
+
+    def _open_counts(self):
+        """How much each place on an opening counts."""
+        return 1 / math.sqrt(2 * len(_ON_EDGE) * len(self._open))
+
+    _on_faces = staticmethod(_on_edges)
+
     def _open_places(self, edges):
-        return self._to_unit(*_tensor(_on_edges(self.geometry.nodes[self.geometry.faces[edges]]).T))
+        return self._to_unit(*_tensor(self._on_faces(self.geometry.nodes[self.geometry.faces[edges]]).T))
 
     def _shear(self):
         """Where the speed or the temperature changes much, as the network sees it now."""
@@ -223,7 +245,7 @@ class WarmFlow(FlowShape):
             return super()._shear()
         places = _tensor(shape.nodes[shape.cells].mean(1).T)
         with torch.no_grad():
-            slopes = self._network.with_second_derivatives(*self._to_unit(*places))[1][:2, :, 2]
+            slopes = self._network.with_second_derivatives(*self._to_unit(*places))[1][: len(places), :, -1]
             slopes = slopes / _tensor(self._extent)[:, None]
             if warm._jumps or warm._ramps:
                 slopes = slopes + torch.stack(warm._sharp(*places)[1]) / warm._scale
@@ -233,13 +255,13 @@ class WarmFlow(FlowShape):
 
     def _temperature(self, network, *place):
         warm = self._warm
-        smooth = warm._middle + warm._scale * network(*self._to_unit(*place))[:, 2]
+        smooth = warm._middle + warm._scale * network(*self._to_unit(*place))[:, -1]
         return smooth + warm._sharp(*place)[0] if warm._jumps or warm._ramps else smooth
 
     def _heat_result(self, network, flow, nodes, velocity, corners, quality, seed, settings):
         """The temperature is already known; only compare it."""
         warm = self._heat_type(self._heat_shape(), self._heat, conductivity=self.conductivity, density=self.density, heat_capacity=self.heat_capacity,
-                               velocity=tuple(partial(_part_of, flow, axis) for axis in range(2)))
+                               velocity=tuple(partial(_part_of, flow, axis) for axis in range(self.geometry.dimensions)))
 
         def function(*place):
             return self._temperature(network, *place)
@@ -260,7 +282,7 @@ class WarmFlow(FlowShape):
         velocity, _, nodes, corners, used = reference
         real = np.concatenate([used, np.arange(corners, len(nodes))])
         with torch.no_grad():
-            found = torch.stack(self._answer(network, *_tensor(nodes[real].T))[:2]).numpy().T
+            found = torch.stack(self._answer(network, *_tensor(nodes[real].T))[: nodes.shape[1]]).numpy().T
         self._other_flow = False
         if self._still and np.sqrt((found**2).sum(1).mean()) < self._least * self._speed or relative_error(found, velocity[real]) < _DIFFERENT:
             return reference
@@ -354,11 +376,6 @@ class WarmFlow(FlowShape):
 
     def _not_found(self, reached):
         fail("not_steady_warm", value=f"{self.rayleigh:.2g}", found=f"{self.rayleigh * reached:.2g}")
-
-
-def _on_edges(ends):
-    """Three places on each edge, as in flow.py."""
-    return (ends[:, None, 0] * (1 - _ON_EDGE)[:, None] + ends[:, None, 1] * _ON_EDGE[:, None]).reshape(-1, 2)
 
 
 class _Told:

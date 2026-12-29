@@ -15,7 +15,7 @@ from scipy.spatial import cKDTree
 
 from . import mesh
 from .begin import LEAN, begin_solid
-from .balance import Balance, Cells, Part
+from .balance import Balance, Cells, Mean, Part
 from .flow import _FAST, _LEVEL, _LOOSE, QUICK, FlowShape, _HeatInFlow, _tensor, _values
 from .inputs import DTYPE, field
 from .messages import fail, text
@@ -42,24 +42,25 @@ _MORE_CURVED = np.concatenate(
 _BALANCE, _PASSES = 7.2, 20.0
 _MOVES = 10 / 3  # how much more the speed on the outline counts here than in a flat shape
 _CHARGES = 400  # most points that stand for the bodies in the flow
+_RESTS = 200  # places whose mean pressure is taken as zero in a closed shape
 _LEVELS = 2000  # most points of the outline whose speeds are given to the network
 _REFINED = 120000  # most cells for the finer of the two classical answers
 _UNSTEADY = 100  # Reynolds number from which a flow around a body may start to swing
 
 
-class _Inputs:
+class Inputs:
     """Further inputs of the network, one from each part."""
 
     def __init__(self, parts):
-        self._parts = parts
+        self.parts = parts
 
     def __call__(self, places):
-        values, slopes = zip(*(part(places) for part in self._parts))
+        values, slopes = zip(*(part(places) for part in self.parts))
         return torch.cat(values, 1), torch.cat(slopes, 2)
 
     def value(self, places):
         """Without the derivatives; these can still be asked from torch."""
-        return torch.cat([part.value(places) for part in self._parts], 1)
+        return torch.cat([part.value(places) for part in self.parts], 1)
 
 
 class _Charged:
@@ -79,19 +80,21 @@ class _Charged:
         square = table.T @ table
         square += 1e-6 * np.trace(table) / len(table) * np.eye(len(table))
         self._charges = _tensor(np.linalg.solve(square, table.T @ np.ones(len(table))))
-        self._nodes, self._low, self._extent = _tensor(nodes), _tensor(shape.nodes.min(0)), _tensor(extent)
+        self._nodes, self._extent = _tensor(nodes - shape.nodes.min(0)), _tensor(extent)
         self._seen, self._copies = [], {}
 
     def _at(self, places):
-        """Distances along each axis from the charges, the charges and the size of the shape, where the places are.
+        """One divided by the squares of the distances to the charges, the charges and the size of the shape, where the places are.
 
         The flow may be asked for on the processor while the temperature trains on the graphics card.
         """
         if places.device not in self._copies:
-            own = self._charges, self._nodes, self._low, self._extent
+            own = self._charges, self._nodes, self._extent
             self._copies[places.device] = [part.to(places.device) for part in own]
-        charges, nodes, low, extent = self._copies[places.device]
-        return (places * extent + low)[:, None] - nodes, charges, extent
+        charges, nodes, extent = self._copies[places.device]
+        away = places * extent
+        square = (away**2).sum(1)[:, None] - 2 * away @ nodes.T + (nodes**2).sum(1)
+        return 1 / (square.clamp(min=0) + self._blur), charges, extent
 
     def __call__(self, places):
         if places.requires_grad:
@@ -108,19 +111,25 @@ class _Charged:
     def value(self, places):
         parts = []
         for part in places.split(4096):
-            away, charges, _ = self._at(part)
-            parts.append(2 * (((away**2).sum(2) + self._blur) ** -0.5 @ charges)[:, None] - 1)
+            near, charges, _ = self._at(part)
+            parts.append(2 * (near.sqrt() @ charges)[:, None] - 1)
         return torch.cat(parts)
 
     def _look(self, places):
-        away, charges, size = self._at(places)
-        near = 1 / ((away**2).sum(2) + self._blur)
+        near, charges, size = self._at(places)
+        place, nodes = places * size, self._copies[places.device][1]
         one = charges * near.sqrt()
         three = one * near
-        slope = -torch.einsum("nsa,ns->na", away, three)
-        bend = 3 * torch.einsum("nsa,nsb,ns->nab", away, away, three * near)
-        bend = bend - torch.eye(3, dtype=DTYPE) * three.sum(1)[:, None, None]
-        slopes = [slope[:, a] * size[a] for a in range(3)] + [bend[:, a, b] * size[a] * size[b] for a, b in _AXES]
+        # Sums over the charges of their distances and the squares of these, from sums that do not depend on the place.
+        pull, first = three @ nodes, three.sum(1)
+        slope = pull - place * first[:, None]
+        five = three * near
+        pairs = torch.stack([nodes[:, a] * nodes[:, b] for a, b in _AXES], 1)
+        total, once, twice = five.sum(1), five @ nodes, five @ pairs
+        slopes = [slope[:, a] * size[a] for a in range(3)]
+        for k, (a, b) in enumerate(_AXES):
+            bend = 3 * (twice[:, k] - place[:, a] * once[:, b] - place[:, b] * once[:, a] + place[:, a] * place[:, b] * total)
+            slopes.append((bend - first if a == b else bend) * size[a] * size[b])
         return 2 * one.sum(1)[:, None] - 1, 2 * torch.stack(slopes)[..., None]
 
 
@@ -133,8 +142,32 @@ class _Leveled(_Charged):
         square = table.T @ table
         square += 1e-8 * np.trace(square) / len(table) * np.eye(len(table))
         self._charges = _tensor(np.linalg.solve(square, table.T @ values))
-        self._nodes, self._low, self._extent = _tensor(nodes), _tensor(shape.nodes.min(0)), _tensor(extent)
+        self._nodes, self._extent = _tensor(nodes - shape.nodes.min(0)), _tensor(extent)
         self._seen, self._copies = [], {}
+
+
+def heat_level(problem, always=False):
+    """The given temperatures as a further input for the network that finds the heat, if they jump somewhere on the outline, or always.
+
+    Between the walls it is nearly what the temperature would be in a fluid at rest.
+    """
+    shape, gaps = problem.geometry, problem._gaps()
+    if not len(gaps) and not (always and len(set(problem._fixed.values())) > 1):
+        return None
+    places, values = problem._held_places(spots=np.concatenate([np.eye(3), (1 - np.eye(3)) / 2]))
+    places, first = np.unique(np.round(places / shape.size, 9), axis=0, return_index=True)
+    low, high = values.min(), values.max()
+    places, values = places * shape.size, (values[first] - low) / (high - low)
+    some = _nearest(places, shape.nodes[gaps].reshape(-1, 3) if len(gaps) else places[:1])
+    return _Leveled(shape, places[some], values[some], problem._extent)
+
+
+def _nearest(places, jumps):
+    """At most _LEVELS of these places, half of them those next to a jump."""
+    if len(places) <= _LEVELS:
+        return np.arange(len(places))
+    near = np.argsort(cKDTree(jumps).query(places)[0])
+    return np.concatenate([near[: _LEVELS // 2], np.random.default_rng(0).permutation(near[_LEVELS // 2 :])[: _LEVELS // 2]])
 
 
 class _Passes(Part):
@@ -244,13 +277,9 @@ class SolidFlow(FlowShape):
         if len(self._jumps):  # the network cannot find a jump of the speed on the outline by itself
             nodes, first = np.unique(shape.faces[self._held], return_index=True)
             speeds = np.linalg.norm(self._edge_values[:3].transpose(1, 0, 2).reshape(-1, 3)[first], axis=1) / self._speed
-            some = np.arange(len(nodes))
-            if len(nodes) > _LEVELS:
-                near = np.argsort(cKDTree(self._jumps).query(shape.nodes[nodes])[0])
-                rest = np.random.default_rng(0).permutation(near[_LEVELS // 2 :])
-                some = np.concatenate([near[: _LEVELS // 2], rest[: _LEVELS // 2]])
+            some = _nearest(shape.nodes[nodes], self._jumps)
             inputs.append(_Leveled(shape, shape.nodes[nodes[some]], speeds[some], self._extent))
-        self._inputs, self._close = _Inputs(inputs) if inputs else None, close
+        self._inputs, self._close = Inputs(inputs) if inputs else None, close
         self._waviness = (*self._waviness, *[1.0] * len(inputs))
 
     def _read_settings(self, quality, network_settings):
@@ -358,6 +387,10 @@ class SolidFlow(FlowShape):
         problem = super()._heat_problem(velocity)
         problem._inputs, problem._close = self._inputs, self._close
         problem._waviness = (*problem._waviness, *self._waviness[3:])
+        level = heat_level(problem)
+        if level:  # the network cannot find a jump of the temperature on the outline by itself
+            problem._inputs = Inputs([*(self._inputs.parts if self._inputs else []), level])
+            problem._waviness = (*problem._waviness, 1.0)
         return problem
 
     def _shear(self):
@@ -370,8 +403,8 @@ class SolidFlow(FlowShape):
     def _make_residual(self, *unit, outline_weight, equation_weight, passes_weight, outlet_weight, placing):
         shape, width = self._shape, self._width
         placing.lean(self._shear(), LEAN)
-        self._cells = cells = Cells(shape, placing.spread(*unit[:3]))
-        spots = torch.stack(self._to_unit(*_tensor(cells.places.T)))
+        self._cells = cells = Cells(shape, placing.spread(*unit[:3]), self._between())
+        self._spots = spots = torch.stack(self._to_unit(*_tensor(cells.places.T)))
         area = mesh.face_sizes(shape.nodes, shape.faces)
 
         def on(faces):
@@ -394,7 +427,7 @@ class SolidFlow(FlowShape):
                 friction * (du[a][b] + du[b][a]) - inertia * share * u[a] * u[b] - (press * p if a == b else 0) for a, b in _AXES
             ]).unflatten(1, (-1, at_once)).mean(2)
 
-        balance = Balance(forces, "forces", cells, np.arange(cells.border), width, strength, ((0, 1, 2), (1, 3, 4), (2, 4, 5)))
+        balance = Balance(forces, "forces", cells, np.arange(cells.border + cells.between), width, strength, ((0, 1, 2), (1, 3, 4), (2, 4, 5)))
         held, outward, _ = on(self._held)
         wanted = _tensor((_CURVED @ self._edge_values.transpose(1, 0, 2)).reshape(-1, 3).T) / self._speed
         seen, moving, weight = self._outline_places(area)
@@ -420,7 +453,10 @@ class SolidFlow(FlowShape):
 
             parts.append(Part(leaves, "leaves", leaving))
         else:
-            parts.append(Part(lambda network, share, piece: press * self._ask(network, spots[:, :1])[2][None]))
+            nodes = shape.nodes[np.unique(shape.cells)]
+            some = nodes[np.random.default_rng(0).permutation(len(nodes))[:_RESTS]]
+            quiet = torch.stack(self._to_unit(*_tensor(some.T)))  # always the same places, so that the pressure stays as it is
+            parts.append(Mean(lambda network, share, piece: press * self._ask(network, quiet)[2][None]))
         return parts
 
     def _outline_places(self, area):

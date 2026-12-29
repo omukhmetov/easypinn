@@ -23,13 +23,13 @@ from .messages import fail, text
 from .result import MovingFlowResult, percent
 from .inputs import DTYPE, require_finite, switches
 from .moving_fluid import MovingFluid
-from .training import MOVING_FLOW_QUALITY, train
+from .training import EVENLY, MOVING_FLOW_QUALITY, train
 from .warm_flow import WarmFlow
 
 _CHECKED = np.array([0.02, 0.05, *np.arange(1, 11) / 10])  # shares of the time at which the answer is compared
 _LONG = 1.5  # a stage: how often the fluid passes the usual width in it
 _MOST_STAGES = 20
-_EASE = 0.0
+_GROWS = 3.5  # how much later a stage may end than it began, counted from the last sudden change
 _SNAPSHOTS = 32  # the outline is looked at so often between two sudden changes, and taken as even in between
 
 
@@ -42,6 +42,8 @@ class MovingFlow(FlowShape):
     _finds = (("stream", "pressure"),)  # what each network of a stage finds, at each of its moments
     _order = "stream", "pressure", "temperature"  # of the answers, for those who ask
     _moments = 4  # of each stage, at which the forces are looked at
+    _starts = 1  # how many times more steps the first stage takes: nothing is known yet, and the flow changes most
+    _own_steps = False
     _now = 0.0
     _turn, _now_known = 0, ()  # which network of the stage learns, and those that are finished
 
@@ -100,8 +102,13 @@ class MovingFlow(FlowShape):
             self._stages.append((start, settled))
             if settled > end - 1e-9 * self.time:
                 continue
-            start = settled
-            inner = np.linspace(start, end, math.ceil((end - start) / most - 1e-9) + 1)
+            # Soon after a change the flow alters quickly, later ever more slowly: the stages grow.
+            first, last = settled - start, end - start
+            grows, ends = max(_GROWS, (last / first) ** 0.25), [first]
+            while ends[-1] < last * (1 - 1e-9):
+                ends.append(ends[-1] + min(ends[-1] * (grows - 1), most))
+            inner = settled + (np.array(ends) - first) * (last - first) / (ends[-1] - first)
+            inner[-1] = end
             self._stages += zip(inner[:-1].tolist(), inner[1:].tolist())
         if len(self._stages) > _MOST_STAGES + 2 * len(marks):
             fail("many_stages", count=len(self._stages), most=_MOST_STAGES)
@@ -109,6 +116,10 @@ class MovingFlow(FlowShape):
 
     def _changes_at(self):
         return self._switches
+
+    def _stretch(self):
+        """How wavy the answer of the network that learns now may be along each of its inputs."""
+        return self._waviness
 
     def _begin(self, network):
         super()._begin(network)
@@ -160,7 +171,7 @@ class MovingFlow(FlowShape):
             means, tilts = cells.kept(heavy * torch.stack([network.faster[1] * ratio[1], -network.faster[0] * ratio[0]]))
             return torch.cat([pushed[:3], means + pushed[3:] if len(pushed) > 3 else means, tilts])
 
-        return balance.with_storage(forces, (3, 4), self.density * self._width**2 / (self.viscosity * (end - start)), _EASE)
+        return balance.with_storage(forces, (3, 4), self.density * self._width**2 / (self.viscosity * (end - start)), ease=0.0)
 
     def _read_settings(self, quality, network_settings):
         moments = network_settings.pop("moments", self._moments)
@@ -179,6 +190,7 @@ class MovingFlow(FlowShape):
         sets the networks for the temperature apart.
         """
         manual = dict(network_settings)
+        self._own_steps = "newton_steps" in manual  # the user has decided how many
         settings, extra = self._read_settings(quality, manual)
         if heat is not None and not isinstance(heat, dict):
             fail("heat_settings")
@@ -213,10 +225,12 @@ class MovingFlow(FlowShape):
                     self._now_known.append(self._known_flow[number])
                     histories[next(names_left)] = self._known_flow[number].history
                     continue
+                if not number and not self._own_steps:
+                    use = replace(use, newton_steps=self._starts * use.newton_steps)
                 if goes_on:
                     use = replace(use, newton_steps=max(use.newton_steps // 2, 1))
-                network = train(partial(self._make_residual, **extra), use, seed, self._waviness, outputs=len(names) * len(self._parts),
-                                begin=self._begin, rise=0.0)
+                network = train(partial(self._make_residual, **extra), use, seed, self._stretch(), outputs=len(names) * len(self._parts),
+                                begin=self._begin, rise=0.0, evenly=1.0 if self._turn else EVENLY)
                 self._now_known.append(network)
                 histories[next(names_left)] = network.history
             self._earlier.append(self._now_known)
@@ -315,7 +329,7 @@ class MovingFlow(FlowShape):
             off = (moved.max(0) > _LOOSE) & self._near_edges(places[old])
             doubts.append(np.sqrt((moved[:, ~off] ** 2).mean(1)).max() / 2)
             loose = old[off]
-            pairs, _ = mesh.middles(self.geometry.cells, old_corners)
+            pairs, _ = mesh.middles(self._shape.cells, old_corners)
             loose = np.concatenate([loose, old_corners + np.flatnonzero(np.isin(pairs, loose).any(1))])
             if off.any():
                 self._sharpest = places[old[np.argmax(moved.max(0) * off)]]
@@ -414,7 +428,7 @@ class MovingWarmFlow(MovingFlow, WarmFlow):
             self._heat_tables.append((start, end, CubicSpline(grid, table)))
         self._heat_nodes = [list(group) for group in groups]
         self._heat_faces = [faces for faces, _ in fluxes]
-        begins = [warm._initial(*_tensor(self.geometry.nodes[nodes].T)).numpy() for nodes in self._heat_nodes if nodes]
+        begins = [warm._initial(*_tensor(self._shape.nodes[nodes].T)).numpy() for nodes in self._heat_nodes if nodes]
         self._heat_before = np.concatenate([*begins, np.zeros(sum(map(len, self._heat_faces)))])
         super()._over_time(starts_in)
 
@@ -578,7 +592,8 @@ class _Moment:
     def _look(self, network, names, places):
         """The answers of a network at this moment, with their derivatives, and how fast the values and first slopes change."""
         problem = self._problem
-        now, d = network.with_second_derivatives(*places)
+        # Of the temperature nobody asks for the second derivatives.
+        now, d = (network.with_slopes if names == ("temperature",) else network.with_second_derivatives)(*places)
         whole = torch.cat([now[None], d]).unflatten(2, (len(names), -1))
         if isinstance(self._at, int):
             rates = torch.as_tensor(problem._rates[self._at], dtype=now.dtype)
@@ -610,12 +625,15 @@ class _Moment:
         for name in problem._order:
             if name in found:
                 value = found[name][0].to(kind)
-                columns.append(value + state[name].to(kind) if name in state else value)
+                if name in state:
+                    value = value + state[name][: len(value)].to(kind)
+                columns.append(value)
         if isinstance(self._at, int):
             faster = [found[name][1][1:].to(kind) for name in problem._order if name.startswith("stream")]
             self.faster = faster[0] if len(faster) == 1 else faster  # how fast the slopes of the stream function change
             self.warmer = found["temperature"][1][0] if "temperature" in found else None
-        whole = torch.stack(columns, 2)
+        rows = max(map(len, columns))
+        whole = torch.stack([part if len(part) == rows else torch.cat([part, part.new_zeros(rows - len(part), part.shape[1])]) for part in columns], 2)
         return whole[0], whole[1:]
 
 

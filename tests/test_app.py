@@ -201,16 +201,18 @@ def test_training_points_are_shown_and_used(page):
     assert page.finish(page.post("/solve", order | {"placing": placing})["job"])["state"] == "done"
 
 
-def test_rising_fluid_on_the_page(page):
-    example, order = page.order("convection", "flow", rises=True)
+@pytest.mark.parametrize("kind", ["convection", "solid_convection"])
+def test_rising_fluid_on_the_page(page, kind, monkeypatch):
+    monkeypatch.setattr("easypinn.warm_solid_flow._REFINED", 0)
+    example, order = page.order(kind, "flow", rises=True)
     assert example["rises"] and float(example["fields"]["expansion"]) > 0
     begun = page.post("/solve", order)
-    assert begun["rayleigh"] == pytest.approx(23297, rel=0.01) and "reynolds" not in begun
+    assert begun["rayleigh"] == pytest.approx(23297, rel=0.05) and "reynolds" not in begun
     report = page.finish(begun["job"])
     assert report["state"] == "done", report["message"]
     assert report["networks"] == 1 and set(report["errors"]) == {"velocity", "pressure", "temperature"}
     assert page.get("/convergence.png", job=begun["job"]).startswith(b"\x89PNG")
-    order["conditions"][0] = {"group": "pipe", "type": "outlet", "value": ""}
+    next(line for line in order["conditions"] if line["group"] in ("pipe", "ball")).update(type="outlet", value="")
     order["fields"] |= {"outside_temperature": "21,5"}
     assert page.server.workshop._problem(order)._rest == 21.5
 
@@ -265,26 +267,27 @@ def test_solid_flow_on_the_page(page, monkeypatch):
     assert set(values) >= {"velocity_x", "velocity_y", "velocity_z", "speed", "pressure", "temperature"}
 
 
-@pytest.mark.parametrize("kind", ["moving_flow", "moving_solid_flow", "moving_convection"])
+@pytest.mark.parametrize("kind", ["moving_flow", "moving_solid_flow", "moving_convection", "moving_solid_convection"])
 def test_flow_over_time_on_the_page(page, kind, monkeypatch):
     # A rough classical answer is enough here.
     monkeypatch.setattr("easypinn.moving_flow.MovingFlow.reference.__defaults__", (4, None, 2))
     monkeypatch.setattr("easypinn.moving_solid_flow.MovingSolidFlow.reference.__defaults__", (4, None, 1))
-    example, order = page.order(kind, "flow", timed=True, rises=kind == "moving_convection")
+    monkeypatch.setattr("easypinn.warm_solid_flow._REFINED", 0)
+    example, order = page.order(kind, "flow", timed=True, rises=kind.endswith("convection"))
     assert example["timed"] and example["rises"] == order["rises"]
     places = page.get("/places.png", shape=example["shape"], task="flow", quality="fast", timed="1")
     assert places.startswith(b"\x89PNG")
-    order["fields"] |= {"time": "0.2" if kind == "moving_convection" else "0.5", "starts_in": "0,1"}
+    order["fields"] |= {"time": "0.2" if kind.endswith("convection") else "0.5", "starts_in": "0,1"}
     order["settings"] |= {"newton_steps": "2", "moments": "2", "points": "200"}
     begun = page.post("/solve", order)
     job, report = begun["job"], page.finish(begun["job"])
     assert report["state"] == "done", report["message"]
     assert set(report["errors"]) == {"velocity", "pressure", "temperature"}
     assert begun["networks"] == [part["name"] for part in report["training"]]
-    assert ("temperature@1" in begun["networks"]) == (kind != "moving_convection")
+    assert ("temperature@1" in begun["networks"]) == (not kind.endswith("convection"))
     assert any("0.1 s" in note for note in report["notes"])
     corner = {"moving_flow": {"x": "3.5", "y": "0,5"}, "moving_solid_flow": {"x": "1.5", "y": "0,5", "z": "0.4"},
-              "moving_convection": {"x": "0.002", "y": "0.002"}}[kind]
+              "moving_convection": {"x": "0.002", "y": "0.002"}, "moving_solid_convection": {"x": "0.002", "y": "0.01", "z": "0.01"}}[kind]
     for given in ({"view": "map", "t": "0.1"}, {"view": "over_time", "what": "pressure", **corner}, {"view": "bands" if "z" in corner else "arrows", "t": "0.2"}):
         assert page.get("/result.png", job=job, **given).startswith(b"\x89PNG")
     assert page.get("/film.gif", job=job, view="map", what="speed").startswith(b"GIF")

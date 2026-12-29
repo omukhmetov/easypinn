@@ -14,7 +14,7 @@ from . import mesh
 from .geometry import Geometry
 from .heating import _CHECKED, HeatingShape
 from .inputs import number
-from .messages import fail, text
+from .messages import EasyPinnError, fail, text
 from .shape import Flux, PoissonShape, _tensor, read_conditions, read_sensors
 
 
@@ -37,6 +37,14 @@ class Search:
     def _better(self, missing, slope):
         return float(slope @ missing / (slope @ slope))
 
+    @staticmethod
+    def _miss(ways, value, measured):
+        """How far from the sensors a value is; endlessly far if there is no answer for it, as when a thin fluid never comes to rest."""
+        try:
+            return ((ways(value) - measured) ** 2).sum()
+        except EasyPinnError:
+            return math.inf
+
     def _classical_search(self):
         """The unknown by least squares over a classical solver, how exactly the sensors fix it, and what they feel of it."""
         measured = self._measured[2]
@@ -44,7 +52,7 @@ class Search:
         value = self._guess
         if self.unknown == "conductivity":
             tried = value + math.log(10) * np.linspace(-3, 3, self._tries)
-            value = float(min(tried, key=lambda one: ((ways(one) - measured) ** 2).sum()))
+            value = float(min(tried, key=lambda one: self._miss(ways, one, measured)))
         longest = math.log(3) if self.unknown == "conductivity" else math.inf
         step = 1e-2 * self._unit
         slope = None

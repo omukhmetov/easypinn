@@ -522,13 +522,15 @@ _TEXTS = {
         "en": "expansion tells how warm fluid rises, so temperatures are needed too. Give at least two groups different temperatures.",
         "ru": "Коэффициент расширения говорит, как поднимается тёплая жидкость, поэтому нужны и температуры. Задайте хотя бы двум группам разные температуры.",
     },
-    "rises_flat_only": {
-        "en": "Warm fluid that rises by itself is computed only in flat shapes so far (x and y, without z).",
-        "ru": "Подъём тёплой жидкости пока считается только в плоских формах (x и y, без z).",
-    },
     "no_outside_temperature": {
         "en": "The shape is open, so say how warm the fluid outside is: outside_temperature=20.",
         "ru": "Форма открыта, поэтому укажите температуру жидкости снаружи: outside_temperature=20.",
+    },
+    "never_settles": {
+        "en": "The reference calculation finds no steady flow: at a Rayleigh number of {value} the fluid keeps changing. "
+              "Give time to see how it moves, or take a smaller temperature difference.",
+        "ru": "Контрольный расчёт не нашёл установившегося течения: при числе Рэлея {value} жидкость не успокаивается. "
+              "Задайте время, чтобы увидеть, как она движется, или уменьшите разницу температур.",
     },
     "not_steady_warm": {
         "en": "No steady flow was found at a Rayleigh number of {value}: the usual calculation got only to about {found}. "

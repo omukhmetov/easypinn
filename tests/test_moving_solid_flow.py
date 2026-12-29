@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 from scipy.spatial import Delaunay
 
-from easypinn import EasyPinnError, FlowShape, mesh, moving_solid_flow, solid_flow
+from easypinn import FlowShape, mesh, moving_solid_flow, solid_flow
 from easypinn.moving_solid_flow import MovingSolidFlow, MovingWarmSolidFlow
 from easypinn.moving_solid_fluid import MovingSolidFluid
 
@@ -112,7 +112,27 @@ def test_heat_in_a_flow_that_sets_out(cube):
     assert result.at(0.02, 0.5, 0.5, t=0.9)["temperature"] == pytest.approx(50, abs=12)
 
 
-def test_warm_fluid_that_rises_is_still_flat(cube):
-    with pytest.raises(EasyPinnError):
-        FlowShape(cube, {"walls": {"temperature": 1}, "in": {"temperature": 0}, "out": {"temperature": 0}}, viscosity=1, conductivity=1,
-                  expansion=0.1, time=1, initial=0)
+def test_stages_are_short_after_a_sudden_change_and_grow(cube):
+    problem = FlowShape(cube, CHANNEL, viscosity=0.1, time=1.2, starts_in=0.05)
+    lengths = [end - start for start, end in problem._stages]
+    assert lengths[0] == pytest.approx(0.05) and problem._stages[-1][1] == pytest.approx(1.2)
+    assert lengths == sorted(lengths) and all(after < 3.6 * before + 1e-9 for before, after in zip(lengths, lengths[1:]))
+
+
+def test_pressure_is_left_out_only_next_to_the_edge_of_a_lid(tmp_path, monkeypatch):
+    monkeypatch.setattr(moving_solid_flow, "_REFINED", 10**5)
+    monkeypatch.setattr(MovingSolidFlow.reference, "__defaults__", (8, None, 2))
+    places = np.stack(np.meshgrid(*[np.linspace(0, 1, 5)] * 3, indexing="ij"), -1).reshape(-1, 3)
+    rows = []
+    for x, y, z in places.tolist():
+        outside = {x, y, z} & {0.0, 1.0}
+        rows.append(f"{x},{y},{z}," + ("lid" if z == 1 and not {x, y} & {0.0, 1.0} else "walls" if outside else ""))
+    file = tmp_path / "box.csv"
+    file.write_text("x,y,z,group\n" + "\n".join(rows))
+    problem = FlowShape(file, {"lid": {"velocity_x": 1}}, viscosity=0.1, time=0.5)
+    spots, _, used, *_ = problem._reference()
+    left_out = np.setdiff1d(used, problem._pressure_places)
+    corners = left_out[left_out < 125]  # the points in the file; the others lie in the middle between two of them
+    assert 0 < len(corners) and len(left_out) < len(used) / 2
+    gaps = np.linalg.norm(spots[left_out][:, None] - spots[corners], axis=2).min(1)
+    assert gaps.max() < 0.25

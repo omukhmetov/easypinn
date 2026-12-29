@@ -4,7 +4,6 @@ import math
 
 import numpy as np
 import torch
-from scipy.sparse import coo_matrix
 
 from . import mesh
 from .balance import Balance, Cells, Part
@@ -15,8 +14,10 @@ from .messages import fail
 from .moving_flow import _CHECKED, MovingFlow, MovingWarmFlow
 from .moving_solid_fluid import MovingSolidFluid
 from .shape import _BALANCE, CARRIED_OUTLINE
-from .solid_flow import _PAIRS, SolidFlow, _quarters
+from .solid_flow import _PAIRS, Inputs, SolidFlow, _quarters, heat_level
 from .training import MOVING_SOLID_FLOW_QUALITY
+from .warm_flow import _Told
+from .warm_solid_flow import WarmSolid
 
 _REFINED = 60000  # most cells for the finer of the two classical answers
 _STREAMS = "stream_x", "stream_y", "stream_z"
@@ -28,7 +29,7 @@ class MovingSolidFlow(MovingFlow, SolidFlow):
     _quality = MOVING_SOLID_FLOW_QUALITY
     _finds = ((*_STREAMS, "pressure"),)
     _keeps = _STREAMS
-    _moments = 3
+    _moments, _starts = 3, 2
     _order = *_STREAMS, "pressure", "temperature"
 
     def _with_storage(self, balance):
@@ -45,7 +46,7 @@ class MovingSolidFlow(MovingFlow, SolidFlow):
             streams = network.faster
             speeds = [streams[c][b] * ratio[b] - streams[b][c] * ratio[c] for b, c in ((1, 2), (2, 0), (0, 1))]
             means, tilts = cells.kept(heavy * torch.stack(speeds))
-            return torch.cat([pushed, means, tilts])
+            return torch.cat([pushed[:6], means + pushed[6:] if len(pushed) > 6 else means, tilts])
 
         return balance.with_storage(forces, (6, 7, 8), self.density * self._width**2 / (self.viscosity * (end - start)), 0.0)
 
@@ -78,8 +79,8 @@ class MovingSolidFlow(MovingFlow, SolidFlow):
                     values = _quarters(corners, middles, values)[1]
                 return values.reshape(-1, 3)[first] / self._speed
 
-            heat = self._reference_heat(len(out), nodes, None, cells, len(every), numbers)[0]
-            fluid = MovingSolidFluid(nodes / self._width, cells, middle, len(every), 1 / self.reynolds, held, held_at, self._closed, heat)
+            heat, openings = self._reference_heat(len(out), nodes, None, cells, len(every), numbers)
+            fluid = MovingSolidFluid(nodes / self._width, cells, middle, len(every), 1 / self.reynolds, held, held_at, self._closed, heat, openings)
             ramp, marks, finer = self.starts_in / unit, np.array(self._changes_at()) / unit, 2 ** len(out)
 
             def longest(moment, finer=finer):
@@ -102,20 +103,36 @@ class MovingSolidFlow(MovingFlow, SolidFlow):
             nodes, cells, _ = mesh.refine(nodes, cells)
 
 
-class MovingWarmSolidFlow(MovingWarmFlow, MovingSolidFlow):
-    """The same with the temperature that the fluid carries along: in each stage a network of its own finds it afterwards."""
+class MovingWarmSolidFlow(WarmSolid, MovingWarmFlow, MovingSolidFlow):
+    """The same with the temperature, whether it moves the fluid or is only carried along."""
 
-    _finds = ((*_STREAMS, "pressure"), ("temperature",))
     _keeps = *_STREAMS, "temperature"
-    _outputs = SolidFlow._outputs
 
-    def _prepare(self):
-        SolidFlow._prepare(self)
+    @property
+    def _finds(self):
+        together = *_STREAMS, "pressure", "temperature"
+        return (together,) if self.expansion else (together[:4], together[4:])
+
+    def _over_time(self, starts_in):
+        super()._over_time(starts_in)
+        self._flow_inputs = self._heat_inputs = self._inputs
+        level = heat_level(self._heated, always=bool(self.expansion))
+        if level:
+            self._heat_inputs = Inputs([*(self._inputs.parts if self._inputs else []), level])
+
+    def _stretch(self):
+        return self._waviness if self._alone or self._heat_inputs is self._flow_inputs else (*self._waviness, 1.0)
+
+    def _begin(self, network):
+        self._inputs = self._flow_inputs if self._alone else self._heat_inputs
+        super()._begin(network)
 
     def _parts_now(self, *unit, placing, **weights):
         """What is looked at for one moment."""
         if self._alone:
             return SolidFlow._make_residual(self, *unit, placing=placing, **weights)
+        if self.expansion:
+            return super()._parts_now(*unit, placing=placing, **weights)
         return self._heat_parts(*unit, placing=placing, **weights)
 
     def _heat_parts(self, *unit, outline_weight, equation_weight, placing, **_):
@@ -156,7 +173,7 @@ class MovingWarmSolidFlow(MovingWarmFlow, MovingSolidFlow):
         return [balance, Part(given, "warmth", weight)]
 
     def _shear(self):
-        return SolidFlow._shear(self)
+        return super()._shear() if self.expansion else SolidFlow._shear(self)
 
     def _with_storage(self, balance):
         if balance.name != "equation":
@@ -176,68 +193,7 @@ class MovingWarmSolidFlow(MovingWarmFlow, MovingSolidFlow):
         found = []
         for part in zip(*(axis.split(20000) for axis in places)):
             now, d = network.with_second_derivatives(*part)
-            velocity, _, pressure = self._ask(_Known(now, d), part)
+            velocity, _, pressure = self._ask(_Told(now, d), part)
             found.append(torch.stack([*(each * self._speed for each in velocity), pressure * self._pressure,
                                       self._heated._middle + self._heated._scale * now[:, -1]]))
         return list(torch.cat(found, 1))
-
-    def _reference_heat(self, level, nodes, _, cells, count, numbers):
-        """The heat for MovingSolidFluid: everything on the outline as shares of what is given at the points of the file."""
-        warm, total = self._heated, len(self._heat_before)
-        if not level:
-            at, self._shares, self._flows = 0, [], []
-            for group in self._heat_nodes:
-                self._shares.append({node: {at + k: 1.0} for k, node in enumerate(group)})
-                at += len(group)
-            self._faces_of = list(warm._group_faces)
-            for faces in self._heat_faces:
-                self._flows.append((faces, at + np.arange(len(faces))))
-                at += len(faces)
-        fixed = {}
-        for group, faces in zip(self._shares, self._faces_of):
-            sides = {(face[i], face[j]) for face in np.sort(faces, axis=1).tolist() for i, j in _PAIRS} if len(faces) else ()
-            for side in sides:
-                both = {}
-                for node in side:
-                    for k, share in group[node].items():
-                        both[k] = both.get(k, 0) + share / 2
-                group[numbers[side]] = both
-            for node, shares in group.items():
-                fixed.setdefault(node, shares)
-        held = np.array(sorted(fixed), int)
-        rows = np.array([(row, k, share) for row, node in enumerate(held.tolist()) for k, share in fixed[node].items()]).reshape(-1, 3)
-        given = coo_matrix((rows[:, 2], (rows[:, 0].astype(int), rows[:, 1].astype(int))), (len(held), total)).tocsr()
-        spots, sources, sizes = [np.empty(0, int)], [np.empty(0, int)], [np.empty(0)]
-        for faces, source in self._flows:
-            # Of what enters through a face each side middle gets a third, the corners nothing.
-            size = mesh.face_sizes(nodes, faces) * self.conductivity / 3
-            for i, j in _PAIRS:
-                spots.append(np.array([numbers[side] for side in map(tuple, np.sort(faces[:, [i, j]], axis=1).tolist())], int))
-                sources.append(source)
-                sizes.append(size)
-        enters = coo_matrix((np.concatenate(sizes), (np.concatenate(spots), np.concatenate(sources))), (count, total)).tocsr()
-        # For the next level.
-        self._faces_of = [mesh.refine_faces(faces, numbers) if len(faces) else faces for faces in self._faces_of]
-        self._flows = [(mesh.refine_faces(faces, numbers), np.repeat(source, 4)) for faces, source in self._flows]
-        every = np.zeros((count, 3))
-        every[: len(nodes)] = nodes
-        sides = np.array(list(numbers))
-        every[np.fromiter(numbers.values(), int)] = nodes[sides].mean(1)
-        degree, shift, unit = warm._scale, warm._middle, self._width / self._speed
-        carries = self.density * self.heat_capacity * self._speed * self._width
-        return {
-            "spread": self.conductivity / carries, "warm": held,
-            "warm_at": lambda moment: (given @ self._outline_heat(moment * unit) - shift) / degree,
-            "enters_at": lambda moment: enters @ self._outline_heat(moment * unit) / (carries * degree * self._width),
-            "initial": (warm._initial(*_tensor(every.T)).numpy() - shift) / degree, "lift": 0.0, "rest": 0.0,
-        }, None
-
-
-class _Known:
-    """Answers like a network that has already been asked at the same places."""
-
-    def __init__(self, now, slopes):
-        self._known = now, slopes
-
-    def with_second_derivatives(self, *_):
-        return self._known

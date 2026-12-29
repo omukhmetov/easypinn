@@ -41,6 +41,10 @@ class Part:
     def gather(self, piece, numbers):
         return numbers
 
+    def collect(self, piece, separate, table):
+        """How each miss depends on the weights, from a table that `separate` has answered, see _Separate."""
+        return self.gather(piece, separate.backward(table))
+
     def weigh(self, misses):
         return misses
 
@@ -49,6 +53,13 @@ class Part:
         return self.weigh(sum(
             self.gather(k, self.compute(network, share, k).reshape(-1, 1)) for k in range(self.pieces)
         ))[:, 0]
+
+
+class Mean(Part):
+    """The mean of the numbers at all places must be zero."""
+
+    def gather(self, piece, numbers):
+        return numbers.mean(0, keepdim=True)
 
 
 class Alike(Part):
@@ -142,8 +153,12 @@ class Balance(Part):
         self._rough = self._half.float()
         shares = table(np.repeat(size[:, None] / (axes + 1), axes + 1, axis=1)) if sources else None
         self._load = None if load is None else load[free]
-        uneven = [table(part * size[:, None]) for part in uneven]
+        given, uneven = uneven, [table(part * size[:, None]) for part in uneven]
         self._link, self._equations = link, len(link)
+        self._number, self._local = torch.as_tensor(number[cells.cells]), []
+        for part in (*(cells.slopes[:, axis] * size[:, None] * unit for axis in range(axes)),
+                     *([np.repeat(size[:, None] / (axes + 1), axes + 1, axis=1)] if sources else []), *(part * size[:, None] for part in given)):
+            self._local.append(torch.as_tensor(part, dtype=torch.float32))
         cuts = np.array_split(np.arange(len(size)), len(size) // _PIECE[self._half.device.type] + 1)
         self.pieces, self.cuts = len(cuts), cuts
         self._sums = []
@@ -170,6 +185,19 @@ class Balance(Part):
         if self._load is not None and piece == 0 and numbers.shape[1] == 1:
             out = out + torch.as_tensor(np.tile(self._load, self._equations)[:, None])
         return out
+
+    def collect(self, piece, separate, table):
+        """The same as gather() for the slopes. Each cell gives its share to its corners first: there are fewer of these than rows."""
+        cut, free = self.cuts[piece], len(self._half)
+        at = slice(cut[0], cut[-1] + 1)
+        corners = [sum(self._local[axis][at] * table[k][:, None] for axis, k in enumerate(row) if k is not None) for row in self._link]
+        place = torch.stack([torch.where(self._number[at] < 0, self._equations * free, self._number[at] + k * free) for k in range(self._equations)], 1)
+        place, out = place.flatten(1), None
+        for start, stop, rows in separate.pieces(torch.cat(corners, 1).T):
+            if out is None:
+                out = torch.zeros(self._equations * free + 1, rows.shape[2], dtype=rows.dtype)
+            out.index_add_(0, place[start:stop].flatten(), rows.flatten(0, 1))
+        return out[:-1]
 
     def weigh(self, misses):
         half = self._half if misses.dtype == DTYPE else self._rough
