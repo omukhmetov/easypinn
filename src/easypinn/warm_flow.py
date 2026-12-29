@@ -34,6 +34,7 @@ class WarmFlow(FlowShape):
     _seen = None  # the trained network, when the check has to look for the flow that it has found
     _other_flow = _still = False
     _least = 0.1
+    _alone = False  # whether the flow is looked at without the temperature
     _outputs = 3  # of the network: stream function, pressure and temperature
 
     def _read_settings(self, quality, network_settings):
@@ -45,8 +46,8 @@ class WarmFlow(FlowShape):
 
     def _usual_speed(self):
         """Roughly how fast the warm fluid rises, unless something else moves it faster."""
-        self._warm = warm = self._heat_type(self._shape, self._heat, conductivity=self.conductivity, velocity=(0, 0),
-                                            density=self.density, heat_capacity=self.heat_capacity)
+        self._warm = warm = self._heat_type(self._heat_shape(), self._heat, conductivity=self.conductivity, velocity=(0,) * self.geometry.dimensions,
+                                            density=self.density, heat_capacity=self.heat_capacity, **self._times())
         width = 2 * mesh.measures(self._shape.nodes, self._shape.cells).sum() / mesh.face_sizes(self._shape.nodes, self._shape.faces).sum()
         height, spread = self._extent[1], self.conductivity / (self.density * self.heat_capacity)
         self._lift = self.density * self.gravity * self.expansion  # force per volume of one degree
@@ -70,10 +71,16 @@ class WarmFlow(FlowShape):
                 if known and self._rest is None:
                     self._rest = float(np.mean(known))
             if self._rest is None:
-                fail("no_outside_temperature")
+                if self.expansion:
+                    fail("no_outside_temperature")
+                self._rest = warm._middle
         # Openings where the temperature of the leaving fluid is not given.
         self._free_heat = np.array([edge for edge in self._open if not all(node in warm._fixed for node in faces[edge])], int)
-        return math.hypot(given, 1 / (1 / free + 1 / slow))
+        return math.hypot(given, 1 / (1 / free + 1 / slow)) if fall else given
+
+    def _times(self):
+        """What the temperature needs to know about time."""
+        return {}
 
     def _prepare(self):
         self._pressure = max(self._pressure, self._lift * self._warm._scale * self._extent[1] / 4)
@@ -84,6 +91,8 @@ class WarmFlow(FlowShape):
     def _make_residual(self, *unit, outline_weight, equation_weight, passes_weight, outlet_weight, placing):
         parts = super()._make_residual(*unit, outline_weight=outline_weight, equation_weight=equation_weight,
                                        passes_weight=passes_weight, outlet_weight=outlet_weight, placing=placing)
+        if self._alone:
+            return parts
         cells, spots = self._cells, self._spots
         warm, width = self._warm, self._width
         places = _tensor(cells.places.T)
@@ -120,7 +129,7 @@ class WarmFlow(FlowShape):
             return torch.stack([*along, lost]).unflatten(1, (-1, AT_ONCE)).mean(2)
 
         strength = parts[0].strength
-        balance = Balance(forces, "forces", cells, np.arange(cells.border), width, strength, ((0, 1, 3), (1, 2, 4)), True)
+        balance = Balance(forces, "forces", cells, np.arange(cells.border + cells.between), width, strength, ((0, 1, 3), (1, 2, 4)), True)
         with torch.no_grad():
             _, d = self._network.with_second_derivatives(*spots)
             carried = torch.stack([d[1, :, 0] * ratio[1], -d[0, :, 0] * ratio[0]]) * drift
@@ -130,7 +139,11 @@ class WarmFlow(FlowShape):
             enters = flux * width**2 / warm._scale * mesh.face_sizes(shape.nodes, faces) / 2
             np.add.at(load, cells.numbers[faces], -enters[:, None])
         held = cells.numbers[np.fromiter(warm._fixed, int)]
-        held = np.concatenate([held[held >= 0], cells.border + np.arange(len(self._between())), cells.numbers[shape.faces[self._free_heat]].ravel()])
+        held = np.concatenate([held[held >= 0], cells.border + np.arange(len(self._between()))])
+        # Where fluid may come in through an opening, heat is asked for place by place. A flow that is driven
+        # should only leave there: the balance alone then says that the heat goes along with it.
+        asked = self._free_heat if self.expansion else self._free_heat[:0]
+        held = np.concatenate([held, cells.numbers[shape.faces[asked]].ravel()])
         warmth = Balance(heat, "equation", cells, held, width, _HEAT_BALANCE * equation_weight, ((0, 1, 2),), True, load,
                          carried.unflatten(1, (-1, AT_ONCE)).mean(2).cpu().numpy())
 
@@ -169,10 +182,19 @@ class WarmFlow(FlowShape):
             return across + (miss - across) / (1 + STRAIGHT * share * inertia * comes.detach().abs())
 
         parts[3] = Part(leaves, "leaves", leaving)
-        if len(self._free_heat):
-            spots_there = self._open_places(self._free_heat)
-            normal = _tensor(np.repeat(shape.normals[self._free_heat], len(_ON_EDGE), axis=0).T)
-            ends = shape.nodes[shape.faces[self._free_heat]]
+        if len(asked):
+            # The walls beside an opening are asked too, because the points in the corners have no balance.
+            corners, given_there = set(shape.faces[asked].ravel().tolist()), {tuple(sorted(face)) for faces in warm._group_faces for face in faces.tolist()}
+            beside = [k for k in np.setdiff1d(np.arange(len(shape.faces)), self._open).tolist()
+                      if corners & set(shape.faces[k].tolist()) and tuple(sorted(shape.faces[k].tolist())) not in given_there]
+            fluxes = {tuple(sorted(face)): flux for faces, values in warm._fluxes for face, flux in zip(faces.tolist(), np.asarray(values).tolist())}
+            beside = np.array(beside, int)
+            asks = np.concatenate([asked, beside])
+            through = np.array([0.0] * len(asked) + [fluxes.get(tuple(sorted(shape.faces[k].tolist())), 0.0) for k in beside])
+            through = _tensor(np.repeat(through, len(_ON_EDGE))) * width / warm._scale
+            spots_there = self._open_places(asks)
+            normal = _tensor(np.repeat(shape.normals[asks], len(_ON_EDGE), axis=0).T)
+            ends = shape.nodes[shape.faces[asks]]
             sharp = [torch.zeros_like(normal[0]), torch.zeros_like(normal)]
             if warm._jumps or warm._ramps:
                 value, slope = warm._sharp(*_tensor(_on_edges(ends).T))
@@ -185,7 +207,7 @@ class WarmFlow(FlowShape):
                 _, comes = comes_in(d, normal)
                 across = sum((d[k, :, 2] * ratio[k] + sharp[1][k]) * normal[k] for k in range(2))
                 # Divided by the larger of both, so that neither drowns the other.
-                miss = across - share * drift * comes * (now[:, 2] + sharp[0] - outside)
+                miss = across - share * (through + drift * comes * (now[:, 2] + sharp[0] - outside))
                 return leaving * miss[None] / math.sqrt(normal.shape[1]) / (1 + share * drift * comes.detach().abs())
 
             parts.append(Part(brings, "leaves_warm", leaving))
@@ -197,6 +219,8 @@ class WarmFlow(FlowShape):
     def _shear(self):
         """Where the speed or the temperature changes much, as the network sees it now."""
         shape, warm = self.geometry, self._warm
+        if self._alone:
+            return super()._shear()
         places = _tensor(shape.nodes[shape.cells].mean(1).T)
         with torch.no_grad():
             slopes = self._network.with_second_derivatives(*self._to_unit(*places))[1][:2, :, 2]
@@ -214,7 +238,7 @@ class WarmFlow(FlowShape):
 
     def _heat_result(self, network, flow, nodes, velocity, corners, quality, seed, settings):
         """The temperature is already known; only compare it."""
-        warm = self._heat_type(self._shape, self._heat, conductivity=self.conductivity, density=self.density, heat_capacity=self.heat_capacity,
+        warm = self._heat_type(self._heat_shape(), self._heat, conductivity=self.conductivity, density=self.density, heat_capacity=self.heat_capacity,
                                velocity=tuple(partial(_part_of, flow, axis) for axis in range(2)))
 
         def function(*place):

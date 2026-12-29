@@ -40,6 +40,7 @@ The page is in English and Russian; the switch is at the top.
 | How such a shape heats up and cools down | `PoissonShape` with `time` | density · heat_capacity · u_t = conductivity · (u_xx + u_yy + u_zz) + source |
 | Fluid flow and the heat in it, on any shape from a CSV file, flat or 3D | `FlowShape` | the Navier–Stokes equations |
 | Warm fluid that rises by itself (natural convection), flat | `FlowShape` with `expansion` | the same with the lift of warm fluid |
+| How a flow starts and changes, with heat or without, flat or 3D; warm fluid that rises only flat | `FlowShape` with `time` | the same with density · ∂u/∂t |
 
 ## Your own shape: two CSV files
 
@@ -124,7 +125,9 @@ moment.
   is checked at 16 moments together in a flat shape and at 10 in a solid; `moments=24` changes that. Each needs at least 10 points.
 - The start holds exactly, so it has no weight among the settings.
 - It works with a given `velocity` too, see the next section. The velocity itself does not change with time.
-- What works over time: solids and heat in a given flow, flat and 3D. What does not yet: `FlowShape` (the flow itself, natural convection included) and `sensors`.
+- What works over time: solids, heat in a given flow, and [flows](#a-flow-that-changes-with-time) with `FlowShape`, all of them flat and 3D. Warm fluid that rises by
+  itself is flat only, as in the steady state.
+- With `sensors` an unknown number is found over time too, see [below](#finding-a-number-from-measurements-over-time).
 
 ### Conditions that change with time
 
@@ -192,6 +195,65 @@ is marked in `conditions.csv`: `hole,flux,?`. The page works the same way: write
 - Use at least 3 sensors, better 10. Put them where heat passes.
 - The number found is compared with a usual method. In our checks the error was up to 2%, and 2–3% with noisy sensors.
 
+### Finding a number from measurements over time
+
+If the temperatures were measured while the part heated up or cooled down, add a column `t` to `sensors.csv`, the moment of each measurement in seconds,
+and give `time` and `initial`:
+
+```python
+make_sensor_template("record", over_time=True)
+
+problem = PoissonShape("record/points.csv", "record/conditions.csv", conductivity="?", density=7800, heat_capacity=480,
+                       sensors="record/sensors.csv", time=3600, initial=20)
+result = problem.solve()
+result.found                           # the conductivity
+result.at(1.2, 0.5, t=600)
+```
+
+- It works for flat and 3D shapes, with a given `velocity` and with conditions that change with time. On the page load a `sensors.csv` with a column `t`,
+  or choose "Over time" and press "Open an example with sensors".
+- One sensor that measured at several moments may be enough. The conductivity can be found even if only temperatures are given on the outline: how fast
+  the part heats up tells it. In the steady state that is impossible.
+- A usual method gives the first guess. A network is trained for it, and what the sensors say against its answer corrects the number; then a second network is trained
+  for the corrected number. So it takes one and a half times as long as without sensors. The settings are those of a shape over time.
+- Plate with a hot hole, sensors that are off by about 0.2 degrees, `fast` mode: a conductivity of 50 was found as 50.1, a flux of 8000 as 8030.
+
+### Finding a number in a computed flow
+
+`FlowShape` takes `sensors` too. The flow is computed, not given, and the conductivity of the fluid or the heat flux through one group is found from
+temperatures that were measured in it:
+
+```python
+from easypinn import FlowShape, make_sensor_template
+
+make_sensor_template("pipe", flow=True)
+
+problem = FlowShape("pipe/points.csv", "pipe/conditions.csv", viscosity=0.05, density=1, heat_capacity=1,
+                    conductivity="?", sensors="pipe/sensors.csv")
+result = problem.solve()
+result.found
+```
+
+- It works for flat and 3D flows, in the steady state and over time (then `sensors.csv` needs a column `t`), and for warm fluid that rises by itself.
+  On the page tick the heat in "Flow and heat", load `sensors.csv` or press "Open an example with sensors".
+- The way is that of a search over time: a usual method gives the first guess, and two networks correct it. A flow that does not depend on the
+  temperature is trained only once; with `expansion` everything is trained twice.
+- The viscosity and the speed of the flow cannot be the unknown number.
+
+What was found in `fast` mode, with sensors that are off at random by about 0.3 degrees:
+
+| Case | True | Usual method | Found |
+| --- | --- | --- | --- |
+| Conductivity, flat channel with a hot wall, 5 sensors | 0.05 | 0.0505 | 0.05047 |
+| Heat flux, the same channel, 5 sensors | 7 | 7.03 | 7.01 |
+| Conductivity, flat channel over time, 5 sensors at 4 moments | 0.05 | 0.0502 | 0.0502 |
+| Conductivity, warm fluid that rises in a square, 5 sensors | 0.03 | 0.0294 | 0.0292 |
+| Conductivity, 3D channel with hot walls, 4 sensors | 0.05 | 0.0501 | 0.0487 |
+| Conductivity, 3D channel over time, 4 sensors at 4 moments | 0.05 | 0.0500 | 0.0499 |
+
+In 3D the temperature of the `fast` network is about 5% off in this example, and the result says so. A steady search took 1 to 3 minutes,
+the flat one over time 16 minutes, the 3D one over time 38 minutes, on one core of a busy processor.
+
 ## The flow itself, with heat
 
 `FlowShape` finds the velocity, the pressure and, if temperatures are given, the temperature of the fluid. The shape may be flat or 3D.
@@ -227,6 +289,7 @@ outlet,outlet,
 - `wall`: a wall at rest. A group without a condition for the motion is a wall too.
 - `velocity_x`, `velocity_y` (and `velocity_z` in 3D): the velocity of a moving wall.
 - Heat: `temperature`, `flux` or `insulated`. Without these lines only the flow is computed.
+- In a flat shape a wall with a given temperature keeps it up to its end, also if the last point, in the corner, is in the group of the outlet.
 
 Use one system of units for all quantities, for example SI. By default the temperature does not affect the flow;
 for warm fluid that rises see [Warm fluid that rises by itself](#warm-fluid-that-rises-by-itself). With heat, a calculation takes about 4 minutes on four cores, and about 35 seconds in `fast` mode.
@@ -276,11 +339,43 @@ On the page choose the task "Flow and heat" and tick "Warm fluid rises by itself
   number of Newton steps, above a Rayleigh number of 50,000 2.5 times.
 - Fluid heated from below can turn one way or the other, and both are right. The answer is compared with the flow that the network has
   found, if the usual method confirms that such a flow exists and lasts; the result then says that another flow is possible too.
-- Only flat shapes and steady flow so far.
+- Only flat shapes so far.
 
 The Rayleigh number tells how strongly the fluid rises. It grows with the third power of the height: the example has 23,000, while the same
 30 degrees in a box of 20 cm give 23 million. Such a flow is often not steady, and the library is not made for it: from about a million
 expect larger errors, see [the table](#what-was-checked-for-warm-fluid-that-rises).
+
+### A flow that changes with time
+
+Give `time`, and the library finds how the flow sets out from rest and changes, up to that moment. With temperatures it needs `initial` too, the
+temperature of the fluid at the start. It works for a flow alone and a flow with heat, flat and 3D, and for warm fluid that rises by itself in a flat shape.
+
+```python
+problem = FlowShape("pipe/points.csv", "pipe/conditions.csv", viscosity=0.1, density=1,
+                    conductivity=0.1, heat_capacity=1, time=4, initial=20)
+result = problem.solve("fast")
+
+result.at(2, 0.5, t=1)                                  # all quantities at one point and moment; without t at the end
+result.plot(t=1)                                        # any kind of picture of one moment
+result.plot_over_time([(2, 0.5)], what="temperature")   # or "speed", "pressure", "velocity_x" and so on
+result.time_until(40, 2, 0.5)                           # when the temperature first reaches 40 there; what="speed" for the speed
+result.animate("flow.gif", what="speed")
+result.save_csv("answer.csv")                           # 11 moments; t=1 saves one
+```
+
+On the page choose "Over time" in the step with the properties of the fluid, or press "Example: a flow sets out around a hot pipe".
+With a 3D shape the example is a flow that sets out around a hot ball.
+
+- The fluid is at rest at first. Speeds, temperatures and fluxes on the outline may change with time, written as in
+  [Conditions that change with time](#conditions-that-change-with-time): `inlet,speed,0: 6*y*(1-y); 2: 0` turns the flow off after two seconds.
+- A fluid cannot change its speed in no time: that would take an infinite pressure. So whatever changes at once, at the start too, changes smoothly over a
+  short start-up time, in the network and in the reference calculation alike. It is the time the fluid needs to cross the width of the shape, but at
+  most a tenth of `time`; the result names it. `starts_in=0.05` sets it by hand, in seconds.
+- The time is cut into stages, each about as long as the fluid needs to cross one and a half widths, at most 20. In each stage a network gives the flow at 4 moments (3 in a 3D shape)
+  at once (`moments`), and between them it follows a smooth curve. Each stage begins exactly where the last one ended. If the time is long compared with
+  that, a steady calculation tells more for less work.
+- With heat each stage has a second network for the temperature, as in a steady flow. Warm fluid that rises needs only one for both.
+- The swinging of a flow behind an obstacle builds up slowly from rest, often over more than the 20 stages that are possible. It has not been checked yet.
 
 ## Kinds of pictures
 
@@ -387,8 +482,8 @@ problem.solve(layers=4, neurons=50, points=3000, newton_steps=100, activation="t
 | `moments` | how many moments are looked at together, only with `time` |
 | `equation_weight` | how many times the usual weight of the equation (balance of heat or forces) is taken, usually 1 |
 | `passes_weight`, `outlet_weight` | the same for the amount of fluid that gets through the outline, and for the condition where it leaves; only `FlowShape` |
-| `device` | where to train: `"cpu"`, the processor, as usual, or `"gpu"`, an NVIDIA graphics card; only for a shape from a CSV file without sensors |
-| `sensor_weight` | how many times more the sensors count than the equation, only with `sensors`, usually 30 |
+| `device` | where to train: `"cpu"`, the processor, as usual, or `"gpu"`, an NVIDIA graphics card; only for a shape from a CSV file, with sensors only together with `time` or in a `FlowShape` |
+| `sensor_weight` | how many times more the sensors count than the equation, only for a `PoissonShape` with `sensors` in the steady state, usually 30 |
 
 The usual numbers depend on the problem (fast / normal / high):
 
@@ -397,10 +492,12 @@ The usual numbers depend on the problem (fast / normal / high):
 | `PoissonShape`, flat | 3 of 24 / 3 of 32 / 4 of 36 | 1200 / 2500 / 4000 | 30 / 60 / 120 | 10, with a velocity 3 |
 | `PoissonShape`, 3D | 3 of 24 / 3 of 26 / 3 of 34 | 1200 / 1500 / 2800 | 20 / 35 / 60 | 10, with a velocity 3 |
 | `FlowShape`, flat: the flow | 3 of 24 / 3 of 32 / 4 of 36 | 1200 / 2500 / 4000 | 60 / 100 / 200 | 3 |
+| `FlowShape` with `time`, flat, each stage | 3 of 24 / 3 of 32 / 4 of 36 | 3000 / 4000 / 8000 | 40 / 50 / 100 | 3 |
+| `FlowShape` with `time`, 3D, each stage | 3 of 24 / 3 of 26 / 3 of 34 | 1500 / 1500 / 3000 | 25 / 50 / 100 | 3 |
 | `FlowShape`, 3D: the flow | 3 of 24 / 3 of 26 / 3 of 34 | 1200 / 1500 / 2800 | 25 / 60 / 100 | 3 |
 
 - For all of these `adam_steps` and `lbfgs_steps` are 0. If you turn them on, they run before the Newton steps.
-- `Heat1D`, `Poisson2D` and any shape where a number is looked for from sensors train without Newton's method: 3 layers of 24, 3 of 32 or
+- `Heat1D`, `Poisson2D` and any `PoissonShape` where a number is looked for from sensors in the steady state train without Newton's method: 3 layers of 24, 3 of 32 or
   4 of 40 neurons, 700, 1200 or 2500 points, 300, 500 or 1000 Adam steps, then 700, 1800 or 6000 L-BFGS steps. The `outline_weight` with sensors is 100.
 - Quick flows get more by themselves, unless you give the number yourself: in 3D above a Reynolds number of 50 twice as many Newton steps, and
   the temperature, where the flow carries heat much faster than it spreads (Peclet number above 50), twice as many Newton steps on a flat
@@ -436,7 +533,7 @@ one run each:
 - The usual calculation that checks the answer always runs on the processor, so the whole run gains less than the training.
 - Points and first weights are the same on both, but a card does not round the same way each time. For the ball the trained answers
   differed by 0.8% in velocity and 0.5% in pressure. After only 10 steps the difference could reach several percent.
-- A rod, a plate and a search from sensors always run on the processor. A Mac has no such card.
+- A rod, a plate and a search from sensors in a steady solid or a given flow always run on the processor. A Mac has no such card.
 
 ### When the training stops
 
@@ -469,13 +566,12 @@ What does not work well yet:
 - The pressure right at a sharp edge. The exact value there has no limit, so the library says near which point
   and in how many places the pressure was not compared.
 - The steady solution of a fast flow may not occur in reality. The library checks what happens to a small push and
-  warns if the flow will start to swing (and how often) or lean to one of the walls. The swinging itself and
-  turbulence are not computed.
+  warns if the flow will start to swing (and how often) or lean to one of the walls. The swinging itself
+  and turbulence are not computed.
 - If the reference calculation does not find a steady flow either, the library does not start and tells you up to which speed
   or viscosity one can be found.
 - Warm fluid that rises: a strong flow back into the shape through an opening, for example a slow hot stream that ends in cool air
-  (velocity 18% off), and Rayleigh numbers above a million. A flow that is never steady is not computed.
-- Flows that change with time.
+  (velocity 18% off), and Rayleigh numbers above a million. 
 - Heating over a very short time, when heat gets only a few millimeters into a large part: the points in the file have to be closer
   than that near the outline. The reference calculation needs them too; if it is itself in doubt, the result says by how much.
 - 3D flows with sharp edges and few points in the file. Where a moving lid meets a wall at rest, the error of the pressure stays above 5% (see the table).
@@ -531,6 +627,48 @@ For a cube with an exact solution, the network was closer to it than the referen
 
 Flat shapes took about 2 minutes, the block 6 minutes (4 calculations at the same time on a processor with 4 cores).
 Steady solids now train about twice as fast as before, with the same answers.
+
+### What was checked for flows that change with time
+
+`fast` mode, one calculation each, compared at 12 moments from 1% of the time to its end; the worst moment counts. Error of velocity / pressure / temperature in percent.
+The fluid starts from rest. Re is the Reynolds number, Ra the Rayleigh number:
+
+| Case | Worst moment | At the end |
+| --- | --- | --- |
+| Channel, Re 38 | 0.4 / 1.7 / – | 0.1 / < 0.1 / – |
+| Channel whose inlet speed changes, Re 56 | 0.5 / 1.5 / – | 0.1 / 0.8 / – |
+| Channel with a hot wall and a heat flux, Re 56 | 0.4 / 1.4 / 1.3 | 0.1 / < 0.1 / 1.0 |
+| Hot pipe across a channel, Re 35 | 1.2 / 2.7 / 2.0 | 0.4 / 0.1 / 1.6 |
+| Step in a channel, Re 70 | 3.5 / 5.7 / – | 1.0 / 0.6 / – |
+| Box with a moving lid, Re 50 | 3.5 / 13.7 / – | 2.9 / 11.1 / – |
+| Square heated from the side, Ra 10,000 | 1.9 / 0.9 / 3.1 | 1.0 / 0.7 / 2.1 |
+| Pipe across a channel, Re 105, without heat | 3.0 / 5.5 / – | 0.9 / 0.4 / – |
+| `normal` mode: hot pipe across a channel, Re 35 | 0.5 / 1.7 / 1.6 | 0.2 / 0.1 / 1.0 |
+| `normal` mode: square heated from the side, Ra 10,000 | 1.9 / 0.9 / 3.3 | 0.6 / 0.7 / 1.9 |
+
+In the heated square more training does not help, but more points in the file do: with 33 along each side instead of 17 `fast` gives 2.0 / 0.9 / 2.0 at the
+worst moment and 0.8 / 0.2 / 0.7 at the end. The calculations took 7 to 25 minutes in `fast` mode and 37 to 56 minutes in `normal` mode, each on one core
+of a busy processor.
+
+Where the moving lid meets a wall at rest, the pressure has no limit, so there it is the weak spot, as in a steady flow. The reference calculation itself was
+checked against a vortex whose motion is known exactly (velocity 0.02% off on 441 points).
+
+The same for 3D shapes:
+
+| Case | Worst moment | At the end |
+| --- | --- | --- |
+| Square channel, Re 12 | 3.4 / 9.0 / – | 1.1 / 1.8 / – |
+| The same with hot walls | 3.3 / 6.2 / 8.8 | 1.1 / 2.3 / 3.4 |
+| Hot ball in a channel, Re 11 (the example on the page) | 3.6 / 10.4 / 2.9 | 2.2 / 1.1 / 2.9 |
+| Box with a moving lid, Re 10 | 8.2 / 45 / – | 6.0 / 31 / – |
+| `normal` mode: square channel, Re 12 | 3.2 / 4.6 / – | 1.0 / 2.0 / – |
+| `normal` mode: box with a moving lid, Re 10 | 5.4 / 30 / – | 4.8 / 29 / – |
+
+These files have 7 points along each edge, so the reference calculation is rough itself: it is in doubt by 3% for the velocity in the channel and by 5% in the
+box. The errors are largest while the fluid sets out and get smaller later. More steps help (`newton_steps`), more training points did not.
+Near the moving lid the pressure has no limit, and on so few points it stays about 30% off even in `normal` mode; use the velocity there, not the pressure.
+A calculation takes long: 15 minutes in `fast` mode for the flow alone, 50 to 80 minutes with heat, and 25 to 50 minutes in `normal` mode for the flow alone, each on one core of a busy processor.
+Against a vortex whose motion is known exactly the reference calculation is 0.1% off in velocity (11 points along each edge).
 
 ### What was checked for flows
 

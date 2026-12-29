@@ -199,6 +199,8 @@ def draw_maps(result, names, look):
     wide = width > 1.3 * height
     rows, columns = (len(names), 1) if wide else (1, len(names))
     tall = np.clip(6 * height / width, 1.6, 6) + 0.9 if wide else 4.8
+    if getattr(result, "_heading", None) and rows > 1:
+        tall += 0.4  # the moment needs a line of its own above each map
     size = (8, tall * rows) if wide else (5.6 * columns + 0.6, tall)
     figure, places = plt.subplots(rows, columns, figsize=size, layout="constrained", squeeze=False)
     for axes, name in zip(places.flat, names):
@@ -337,23 +339,23 @@ def draw_line(result, name, start, end, look):
     return figure, [axes]
 
 
-def draw_over_time(result, places, save, units):
-    """The temperature at some places from the start to the end."""
+def draw_over_time(result, places, save, units, what="temperature"):
+    """What happens at some places from the start to the end."""
     colors = ("#46307e", "#1b8a7d", "#b8621b", "#8a2b4f", "#4b6a9b", "#6b6b1f")
     if len(places) > len(colors):
         fail("many_places", most=len(colors))
     figure, axes, _ = _curve_axes({"units": units})
     for place, color in zip(places, colors):
-        t, u = result.over_time(*place)
+        t, u = result.over_time(*place, **({} if what == "temperature" else {"what": what}))
         axes.plot(t, u, color=color, linewidth=2, label=result.problem.geometry.place(place))
     axes.set_xlim(0, result.problem.time)
     axes.set_xlabel(text("time_axis") + (f", {text('unit_time')}" if units else ""))
-    axes.set_ylabel(result._label("temperature", units))
+    axes.set_ylabel(result._label(what, units))
     if len(places) > 1:
         axes.legend(frameon=False)
     else:
         axes.set_title(result.problem.geometry.place(places[0]))
-    words, color = result._warning("temperature")
+    words, color = result._warning(what)
     if words:
         axes.set_title("\n".join(filter(None, (axes.get_title(), words))), color=color, fontsize=10)
     return _show(figure, save)
@@ -443,7 +445,7 @@ _RESIDUAL_COLORS = {
 }
 
 
-def _network_name(network):
+def network_name(network):
     """temperature@2 is the network for the second stage in time."""
     name, _, stage = network.partition("@")
     return text(f"network_{name}") + (f", {text('stage_in_time', number=stage)}" if stage else "")
@@ -468,7 +470,7 @@ def draw_convergence(histories, save):
                     label = text(f"residual_outline_{network.partition('@')[0]}" if name == "outline" else f"residual_{name}")
                 axes.plot(steps, [value if value > 0 else np.nan for value in values], color=color, linewidth=1.6, label=label)
             axes.set_yscale("log")
-            axes.set_title(f"{_network_name(network)}\n{text(title)}" if len(histories) > 1 else text(title), fontsize=10, loc="left", pad=20)
+            axes.set_title(f"{network_name(network)}\n{text(title)}" if len(histories) > 1 else text(title), fontsize=10, loc="left", pad=20)
             axes.set_xlabel(text("convergence_step"))
             axes.set_xlim(steps[0], max(steps[-1], steps[0] + 1))
             axes.grid(axis="y", color="#e7e7e7", linewidth=0.8)

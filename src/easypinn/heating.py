@@ -389,6 +389,13 @@ class HeatingShape(PoissonShape):
 
     def _reference(self):
         """Linear finite elements in space, and in time a method of second order whose steps grow."""
+        nodes, cells, fine = self._march(_CHECKED)
+        used = np.setdiff1d(np.unique(cells), self._torn)
+        self._finest = nodes, cells, fine
+        return *(line[None] for line in nodes[used].T), self._looked_at[:, None], fine[:, used]
+
+    def _march(self, shares, most=None):
+        """The classical answer at these shares of each stage: nodes, cells and a row for each moment. most: how many sizes of cells."""
         stages = []
         for start, end in self._stages:
             grid = _grid(start, end)
@@ -400,17 +407,19 @@ class HeatingShape(PoissonShape):
             for (length, grid, _), (_, _, fixed, fluxes) in zip(stages, versions):
                 source = np.stack([self._source_over(*places, torch.full_like(places[0], moment)).numpy() for moment in grid], axis=1)
                 given.append((length, source / (self.density * self.heat_capacity), fixed, [(faces, q * self._spread) for faces, q in fluxes]))
-            rough, fine = fine, march(nodes, cells, self._spread, self._initial(*places).numpy(), given, _CHECKED, 8 * 2**level,
+            rough, fine = fine, march(nodes, cells, self._spread, self._initial(*places).numpy(), given, shares, 8 * 2**level,
                                       self._reference_drift(nodes))
             if rough is not None:
                 before, change = change, self._mean_change(rough, fine).max()
                 if before is not None and change:  # how much smaller the error gets each time
                     faster = min(max(before / change, 2.0), 4.0)
-        used = np.setdiff1d(np.unique(cells), self._torn)
-        spread = np.std(fine[:, used]) or np.abs(fine).max() or 1.0
-        self._reference_doubt = float(change / spread / (faster - 1))
-        self._finest = nodes, cells, fine
-        return *(line[None] for line in nodes[used].T), self._looked_at[:, None], fine[:, used]
+            if level + 1 == most:
+                break
+        if change:
+            used = np.setdiff1d(np.unique(cells), self._torn)
+            spread = np.std(fine[:, used]) or np.abs(fine).max() or 1.0
+            self._reference_doubt = float(change / spread / (faster - 1))
+        return nodes, cells, fine
 
 
 def busier(quality):

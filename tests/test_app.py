@@ -2,6 +2,7 @@
 
 import http.client
 import json
+import math
 import threading
 import time
 from urllib.parse import urlencode
@@ -262,3 +263,68 @@ def test_solid_flow_on_the_page(page, monkeypatch):
     assert len(model["nodes"]) == len(model["values"]) and "m/s" in model["label"]
     values = page.post("/value", {"x": "1.5", "y": "0.5", "z": "0.5"}, job=begun["job"])["values"]
     assert set(values) >= {"velocity_x", "velocity_y", "velocity_z", "speed", "pressure", "temperature"}
+
+
+@pytest.mark.parametrize("kind", ["moving_flow", "moving_solid_flow", "moving_convection"])
+def test_flow_over_time_on_the_page(page, kind, monkeypatch):
+    # A rough classical answer is enough here.
+    monkeypatch.setattr("easypinn.moving_flow.MovingFlow.reference.__defaults__", (4, None, 2))
+    monkeypatch.setattr("easypinn.moving_solid_flow.MovingSolidFlow.reference.__defaults__", (4, None, 1))
+    example, order = page.order(kind, "flow", timed=True, rises=kind == "moving_convection")
+    assert example["timed"] and example["rises"] == order["rises"]
+    places = page.get("/places.png", shape=example["shape"], task="flow", quality="fast", timed="1")
+    assert places.startswith(b"\x89PNG")
+    order["fields"] |= {"time": "0.2" if kind == "moving_convection" else "0.5", "starts_in": "0,1"}
+    order["settings"] |= {"newton_steps": "2", "moments": "2", "points": "200"}
+    begun = page.post("/solve", order)
+    job, report = begun["job"], page.finish(begun["job"])
+    assert report["state"] == "done", report["message"]
+    assert set(report["errors"]) == {"velocity", "pressure", "temperature"}
+    assert begun["networks"] == [part["name"] for part in report["training"]]
+    assert ("temperature@1" in begun["networks"]) == (kind != "moving_convection")
+    assert any("0.1 s" in note for note in report["notes"])
+    corner = {"moving_flow": {"x": "3.5", "y": "0,5"}, "moving_solid_flow": {"x": "1.5", "y": "0,5", "z": "0.4"},
+              "moving_convection": {"x": "0.002", "y": "0.002"}}[kind]
+    for given in ({"view": "map", "t": "0.1"}, {"view": "over_time", "what": "pressure", **corner}, {"view": "bands" if "z" in corner else "arrows", "t": "0.2"}):
+        assert page.get("/result.png", job=job, **given).startswith(b"\x89PNG")
+    assert page.get("/film.gif", job=job, view="map", what="speed").startswith(b"GIF")
+    values = page.post("/value", {**corner, "t": "0"}, job=job)["values"]
+    assert values["speed"] == pytest.approx(0, abs=1e-9) and values["temperature"] == pytest.approx(20)
+    assert page.post("/value", {**corner, "until": "1000", "what": "speed"}, job=job) == {"until": None}
+    assert page.get("/answer.csv", job=job).startswith(b"x,y,z,t,velocity_x" if "z" in corner else b"x,y,t,velocity_x")
+    assert not page.server.workshop._problem(order | {"timed": False}).time_dependent
+
+
+def test_unknown_from_sensors_over_time_on_the_page(page):
+    example, order = page.order("timed_sensors", "solid", timed=True)
+    assert example["timed"] and example["measured"]["last"] == 3600 and example["measured"]["count"] == 32
+    order |= {"sensors": example["measured"]["sensors"]}
+    order["settings"] |= {"moments": "4", "newton_steps": "4"}
+    begun = page.post("/solve", order)
+    report = page.finish(begun["job"])
+    assert report["state"] == "done", report["message"]
+    assert begun["networks"] == ["temperature@1", "temperature@2"] == [part["name"] for part in report["training"]]
+    assert report["found"]["kind"] == "conductivity" and report["found"]["classical"] == pytest.approx(50, rel=0.03)
+    assert page.get("/result.png", job=begun["job"], view="map", t="600").startswith(b"\x89PNG")
+    assert b",t,temperature" in page.get("/example", task="timed_sensors", file="sensors.csv")
+    assert "time" in page.post("/solve", order | {"timed": False}, status=400)["problem"]
+
+
+@pytest.mark.parametrize("name, timed", [("flow_sensors", False), ("moving_flow_sensors", True)])
+def test_unknown_from_sensors_in_a_flow_on_the_page(page, monkeypatch, name, timed):
+    from easypinn.seeking import Search
+
+    monkeypatch.setattr(Search, "_classical_search", lambda self: (math.log(0.05), None, np.ones(len(self._measured[2]))))
+    example, order = page.order(name, "flow", timed=timed)
+    assert example["timed"] == timed and example["measured"]["count"] == (24 if timed else 6)
+    order |= {"sensors": example["measured"]["sensors"], "heat": True, "heat_settings": {"newton_steps": "3", "points": "300"}}
+    order["settings"] |= {"newton_steps": "3", "points": "300"}
+    assert page.server.workshop._problem(order)._networks[0] == ("flow@1" if timed else "flow")
+    if timed:
+        return  # trained in test_seeking_flow.py
+    begun = page.post("/solve", order)
+    report = page.finish(begun["job"])
+    assert report["state"] == "done", report["message"]
+    assert begun["networks"] == ["flow", "temperature@1", "temperature@2"] == [part["name"] for part in report["training"]]
+    assert report["found"]["kind"] == "conductivity" and report["found"]["classical"] == pytest.approx(0.05)
+    assert page.get("/result.png", job=begun["job"], view="map", what="temperature").startswith(b"\x89PNG")

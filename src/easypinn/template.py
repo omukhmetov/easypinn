@@ -18,6 +18,19 @@ _CONDITIONS = [
 ]
 
 
+# What sensors in the flow of make_flow_template would feel, off at random by about half a degree.
+_IN_FLOW = [(1.0, 0.75), (1.3, 0.5), (1.6, 0.6), (2.2, 0.45), (2.8, 0.7), (3.5, 0.5)]
+_FELT_OVER_TIME = [  # after 1, 2, 3 and 4 seconds
+    [53.0, 52.8, 52.0, 51.7],
+    [64.2, 65.7, 64.5, 65.5],
+    [46.0, 50.2, 50.3, 50.4],
+    [28.2, 46.3, 46.6, 47.4],
+    [19.8, 36.2, 44.0, 44.8],
+    [19.6, 26.4, 40.6, 44.4],
+]
+_FELT = [52.4, 65.7, 51.0, 46.8, 44.7, 45.3]
+
+
 def make_template(folder=".", dimensions=3, quiet=False):
     """Write points.csv and conditions.csv: a block (3D) or a plate (2D) with a hole.
 
@@ -154,11 +167,15 @@ def _ball_in_channel():
     return rows + [(*place, "") for place in inner[clear]]
 
 
-def make_sensor_template(folder=".", quiet=False):
+def make_sensor_template(folder=".", quiet=False, over_time=False, flow=False):
     """Write points.csv, conditions.csv and sensors.csv: find the conductivity of a plate.
 
     A known flux enters through the hole. The twelve temperatures were computed for a
     conductivity of 50 and shifted at random by about half a degree, as sensors would.
+    over_time=True: the hole becomes hot at once, and four sensors measure for an hour. That goes with
+    density=7800, heat_capacity=480, time=3600, initial=20.
+    flow=True: the hot pipe in a flow of make_flow_template instead, for a FlowShape with viscosity=0.05, density=1,
+    heat_capacity=1; the conductivity was 0.05. Over time it goes with time=4, initial=20.
     """
     from . import mesh
     from .shape import PoissonShape
@@ -166,8 +183,29 @@ def make_sensor_template(folder=".", quiet=False):
     sensors = Path(folder) / "sensors.csv"
     if sensors.exists():
         fail("exists", name=sensors)
+    if flow:
+        make_flow_template(folder, quiet=True)
+        if over_time:
+            _write(sensors, ["x", "y", "t", "temperature"],
+                   [(*place, moment, u) for place, line in zip(_IN_FLOW, _FELT_OVER_TIME) for moment, u in zip((1, 2, 3, 4), line)])
+        else:
+            _write(sensors, ["x", "y", "temperature"], [(*place, u) for place, u in zip(_IN_FLOW, _FELT)])
+        if not quiet:
+            print(text("template", points=Path(folder) / "points.csv", conditions=f"{Path(folder) / 'conditions.csv'}, {sensors}"))
+        return
     make_template(folder, dimensions=2, quiet=True)
     points, conditions = Path(folder) / "points.csv", Path(folder) / "conditions.csv"
+    if over_time:
+        problem = PoissonShape(points, conditions, conductivity=50, density=7800, heat_capacity=480, time=3600, initial=20)
+        moments, places = np.arange(1, 9) * 450, np.array([(1.2, 0.5), (0.3, 0.2), (1.7, 0.8), (0.9, 0.85)])
+        nodes, cells, found = problem._march(moments / 3600)
+        values = mesh.interpolate(nodes, cells, found.T, places)
+        values += np.random.default_rng(0).normal(0, 0.5, values.shape)
+        _write(sensors, ["x", "y", "t", "temperature"],
+               [(*place, moment, f"{u:.1f}") for place, line in zip(places.tolist(), values) for moment, u in zip(moments.tolist(), line)])
+        if not quiet:
+            print(text("template", points=points, conditions=f"{conditions}, {sensors}"))
+        return
     lines = [("hole", "flux", 5000)] + _CONDITIONS[1:]
     _write(conditions, ["group", "type", "value"], lines)
     problem = PoissonShape(points, conditions, conductivity=50)

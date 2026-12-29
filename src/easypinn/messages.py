@@ -49,9 +49,13 @@ _TEXTS = {
         "en": "initial is the temperature at the start. It is used together with time, for example time=600.",
         "ru": "initial это начальная температура. Она нужна вместе с временем, например time=600.",
     },
-    "time_alone": {
-        "en": "An unknown number cannot be found from sensors over time yet: leave out sensors or time.",
-        "ru": "Искать неизвестное число по датчикам во времени пока нельзя: уберите sensors или time.",
+    "sensors_need_time": {
+        "en": "{name} has a column t: these temperatures were measured over time. Give time and initial as well.",
+        "ru": "В файле {name} есть столбец t: температуры измерены в разные моменты. Задайте ещё time и initial.",
+    },
+    "sensor_moment": {
+        "en": "{name}, line {line}: the moment t = {moment} is not between 0 and the time of the calculation, {end}.",
+        "ru": "{name}, строка {line}: момент t = {moment} не лежит между 0 и временем расчёта {end}.",
     },
     "stage_in_time": {"en": "stage {number}", "ru": "этап {number}"},
     "many_stages": {
@@ -253,6 +257,28 @@ _TEXTS = {
     "fine_later": {
         "en": "The error is largest at the start. From t = {moment} on it is at most {error}.",
         "ru": "Ошибка самая большая в начале. Начиная с t = {moment} она не больше {error}.",
+    },
+    "few_moments": {
+        "en": "moments must be a whole number from {least} to {most} here: so many are looked at in each stage of the flow. You passed {value}.",
+        "ru": "moments: здесь нужно целое число от {least} до {most}, столько моментов сеть видит на каждом этапе течения. Вы передали {value}.",
+    },
+    "starts_in": {
+        "en": "Whatever changes at once, at the start too, takes {time} s to do so here. This start-up time can be given (starts_in).",
+        "ru": "Всё, что меняется сразу, в том числе в начале, меняется здесь за {time} с. Это время разгона можно задать (starts_in).",
+    },
+    "starts_needs_time": {
+        "en": "starts_in tells how fast a flow starts. It is used together with time, for example time=60.",
+        "ru": "starts_in это время, за которое поток разгоняется. Оно нужно вместе с временем, например time=60.",
+    },
+    "initial_needs_heat": {
+        "en": "initial is the temperature at the start, but no group has a temperature or a flux. The fluid itself starts from rest.",
+        "ru": "initial это начальная температура, но ни у одной группы нет температуры или потока тепла. Сама жидкость сначала неподвижна.",
+    },
+    "flow_breaks_up": {
+        "en": "The reference calculation did not get through: the flow is too fast for the points in the file (Reynolds number {value}). "
+        "Take more points, a slower flow or a larger viscosity.",
+        "ru": "Контрольный расчёт не дошёл до конца: поток слишком быстрый для точек в файле (число Рейнольдса {value}). "
+        "Возьмите больше точек, поток медленнее или вязкость больше.",
     },
     "bad_flow_type": {
         "en": '{name}, line {line}: unknown type "{cell}". Use speed, velocity_x, velocity_y, velocity_z, wall, outlet, '

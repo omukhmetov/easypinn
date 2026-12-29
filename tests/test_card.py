@@ -6,7 +6,7 @@ import pytest
 import torch
 from pretend_card import CARD, pretend_card
 
-from easypinn import EasyPinnError, FlowShape, PoissonShape, make_channel_template, make_flow_template, make_template
+from easypinn import EasyPinnError, FlowShape, PoissonShape, make_channel_template, make_flow_template, make_sensor_template, make_template
 from easypinn import compare
 
 
@@ -30,10 +30,22 @@ def _solid_flow(folder):
     return lambda: FlowShape(folder / "points.csv", folder / "conditions.csv", viscosity=0.05, conductivity=0.05)
 
 
+def _sensors_in_a_flow(folder):
+    make_sensor_template(folder, quiet=True, flow=True)
+    return lambda: FlowShape(folder / "points.csv", folder / "conditions.csv", viscosity=0.05, conductivity="?", sensors=folder / "sensors.csv")
+
+
+def _moving_solid_flow(folder):
+    make_flow_template(folder, dimensions=3, quiet=True)
+    return lambda: FlowShape(folder / "points.csv", folder / "conditions.csv", viscosity=0.05, conductivity=0.05, time=0.3, initial=20)
+
+
 @pytest.mark.parametrize("prepare, more", [
     (_solid, {}), (_carried, {}), (_flow, {}), (_flow, {"adam_steps": 5, "lbfgs_steps": 5}), (_solid_flow, {"newton_steps": 3}),
-], ids=["solid", "carried", "flow", "all optimizers", "solid flow"])
+    (_sensors_in_a_flow, {"newton_steps": 4}), (_moving_solid_flow, {"newton_steps": 2, "points": 300}),
+], ids=["solid", "carried", "flow", "all optimizers", "solid flow", "sensors in a flow", "moving solid flow"])
 def test_the_card_gives_the_answer_of_the_processor(prepare, more, tmp_path, monkeypatch):
+    monkeypatch.setattr("easypinn.moving_solid_flow.MovingSolidFlow.reference.__defaults__", (4, None, 1))
     make = prepare(tmp_path)
     settings = {"quiet": True, "newton_steps": 7, "neurons": 8, "points": 150} | more
     usual = make().solve("fast", **settings)

@@ -100,3 +100,56 @@ def test_mistakes_are_explained(plate):
     wrong("line 3: the sensor .* is outside", conductivity="?", sensors=sensors)
     sensors.write_text("x,y,temperature\n")
     wrong("no measurements", conductivity="?", sensors=sensors)
+
+
+OVER_TIME = {"density": 7800, "heat_capacity": 480, "time": 3600, "initial": 20}
+
+
+def _record(problem, file, noise=0.0, places=((1.2, 0.5), (0.3, 0.2), (1.7, 0.8))):
+    """What sensors would show at three moments of each stage, by the classical method."""
+    shares = np.arange(1, 4) / 3
+    moments = np.concatenate([start + (end - start) * shares for start, end in problem._stages])
+    nodes, cells, found = problem._march(shares)
+    lines, random = ["x,y,t,temperature"], np.random.default_rng(2)
+    for place in places:
+        for moment, value in zip(moments, mesh.interpolate(nodes, cells, found.T, np.array([place]))[0]):
+            lines.append(f"{place[0]},{place[1]},{moment},{value + noise * random.standard_normal()}")
+    file.write_text("\n".join(lines))
+    return file
+
+
+def test_conductivity_over_time(tmp_path):
+    make_sensor_template(tmp_path, over_time=True, quiet=True)
+    # Temperatures alone on the outline are enough here: how fast the plate heats up tells the conductivity.
+    problem = PoissonShape(tmp_path / "points.csv", tmp_path / "conditions.csv", conductivity="?", sensors=tmp_path / "sensors.csv", **OVER_TIME)
+    result = problem.solve("fast", quiet=True)
+    assert result.found == pytest.approx(50, rel=0.03) and result.classical == pytest.approx(50, rel=0.02)
+    assert 0 < result.margin < 2 and result.error < 0.05
+    assert "thermal conductivity" in result.message() and list(result.history) == ["temperature@1", "temperature@2"]
+    assert result.at(1.2, 0.5, t=1800) == pytest.approx(result.moment(1800).at(1.2, 0.5))
+
+
+def test_flux_over_time_while_the_outline_changes(plate, tmp_path):
+    boundary = {**SIDES, "hole": {0: 100, 1800: 20}, "front": Flux(8000)}
+    true = PoissonShape(plate / "points.csv", boundary, conductivity=50, **OVER_TIME)
+    sensors = _record(true, tmp_path / "s.csv", noise=0.2)
+    boundary["front"] = Flux("?")
+    result = PoissonShape(plate / "points.csv", boundary, conductivity=50, sensors=sensors, **OVER_TIME)
+    result = result.solve("fast", quiet=True, points=800, newton_steps=20, moments=8)
+    assert result.found == pytest.approx(8000, rel=0.05) and abs(result.classical - 8000) < 2 * result.margin
+    assert len(result.history) == 4  # two stages, each of them twice
+
+
+def test_sensors_over_time_and_what_does_not_fit(plate, tmp_path):
+    points, file = plate / "points.csv", tmp_path / "s.csv"
+    boundary = {**SIDES, "hole": 100}
+    file.write_text("x,y,t,temperature\n1.2,0.5,4000,30")
+    with pytest.raises(EasyPinnError, match="4000"):
+        PoissonShape(points, boundary, conductivity="?", sensors=file, **OVER_TIME)
+    file.write_text("x,y,t,temperature\n1.2,0.5,400,30")
+    with pytest.raises(EasyPinnError, match="column t"):
+        PoissonShape(points, boundary | {"hole": Flux(5)}, conductivity="?", sensors=file)
+    with pytest.raises(EasyPinnError, match="nothing is unknown"):
+        PoissonShape(points, boundary, conductivity=50, sensors=file, **OVER_TIME)
+    with pytest.raises(EasyPinnError, match="sensors"):
+        PoissonShape(points, boundary, conductivity="?", **OVER_TIME)

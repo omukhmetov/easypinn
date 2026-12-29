@@ -95,6 +95,13 @@ class Cells:
         return torch.cat([rows.mean(2), (rows[-1, :, :, None] * _tensor(self.tilts)).mean(1).T])
 
 
+    def kept(self, rows):
+        """What stays in each cell, and how unevenly it does, for quantities with a row each: see gives."""
+        rows = rows.unflatten(1, (-1, self.at_once))
+        tilts = _tensor(self.tilts)
+        return rows.mean(2), torch.cat([(row[:, :, None] * tilts).mean(1).T for row in rows])
+
+
 class Balance(Part):
     """Sums over the cells around each node, except the `held` ones where the answer is given.
 
@@ -108,6 +115,7 @@ class Balance(Part):
 
     def __init__(self, compute, name, cells, held, unit, strength, link, sources=False, load=None, carried=None, uneven=(), stays=0):
         super().__init__(compute, name, strength)
+        self._made = cells, held, unit, strength, link, load, carried
         self.together, axes = cells.at_once, cells.nodes.shape[1]
         nodes, size = cells.nodes, cells.size
         free = np.setdiff1d(np.unique(cells.cells), held)
@@ -144,6 +152,17 @@ class Balance(Part):
             self._sums.append([
                 [(k, both[axis]) for axis, k in enumerate(row) if k is not None] for row in link
             ])
+
+    def with_storage(self, compute, rows, stays, ease=1.0):
+        """The same balance if the shape also stores something, for each equation: compute gives further rows for what is stored.
+
+        rows: for each equation the number of its row of means; after them come, for each, the rows of cells.gives.
+        """
+        cells, held, unit, strength, link, load, carried = self._made
+        strength = strength / (1 + stays) ** (0.5 * ease)  # a miss that lasts a short time only does less harm
+        axes, last = cells.nodes.shape[1], max(rows) + 1
+        link = tuple((*line[:axes], row, *range(last + k * axes, last + (k + 1) * axes)) for k, (line, row) in enumerate(zip(link, rows)))
+        return Balance(compute, self.name, cells, held, unit, strength, link, True, load, carried, cells.gives, stays)
 
     def gather(self, piece, numbers):
         kinds = numbers.unflatten(0, (-1, len(self.cuts[piece])))

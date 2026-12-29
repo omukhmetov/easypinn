@@ -33,6 +33,7 @@ _TYPES = {
 }
 
 _SENSOR_COLUMNS = {
+    "t": "t", "time": "t", "время": "t",
     "x": "x", "y": "y", "z": "z", "temperature": "temperature", "value": "temperature",
     "х": "x", "у": "y", "температура": "temperature", "значение": "temperature",  # Cyrillic
 }
@@ -84,9 +85,15 @@ def read_conditions(file):
     return conditions
 
 
-def read_sensors(file, shape):
-    """Places and temperatures from a CSV file."""
-    table = Table(file, _SENSOR_COLUMNS, (*shape.axes, "temperature"))
+def last_moment(file):
+    """When the last of the temperatures was measured, if the file tells the moments."""
+    table = Table(file, _SENSOR_COLUMNS, ("temperature",))
+    return max((table.number(line, record, "t") for line, record in table.rows), default=None) if any(record.get("t") for _, record in table.rows) else None
+
+
+def read_sensors(file, shape, time=None):
+    """Places and temperatures from a CSV file, and the moments too if the time until which to compute is given."""
+    table = Table(file, _SENSOR_COLUMNS, (*shape.axes, *(["t"] if time else []), "temperature"))
     places = [[table.number(line, record, axis) for axis in shape.axes] for line, record in table.rows]
     values = [table.number(line, record, "temperature") for line, record in table.rows]
     if not places:
@@ -94,7 +101,15 @@ def read_sensors(file, shape):
     for (line, _), place in zip(table.rows, places):
         if not shape.contains(*place):
             fail("sensor_outside", name=table.name, line=line, place=shape.place(place))
-    return np.array(places), np.array(values)
+    if not time:
+        if any(record.get("t") for _, record in table.rows):
+            fail("sensors_need_time", name=table.name)
+        return np.array(places), np.array(values)
+    moments = [table.number(line, record, "t") for line, record in table.rows]
+    for (line, _), moment in zip(table.rows, moments):
+        if not 0 <= moment <= time:
+            fail("sensor_moment", name=table.name, line=line, moment=f"{moment:.4g}", end=f"{time:.4g}")
+    return np.array(places), np.array(values), np.array(moments)
 
 
 class PointsInside:
@@ -130,7 +145,8 @@ class PoissonShape(PointsInside, Problem):
         as ("1.5*(1-y^2)", 0). It is given, not computed. Then the equation gets
         the term density * heat_capacity * velocity . grad(u).
     density, heat_capacity: of the fluid, numbers.
-    sensors: name of a CSV file with measured temperatures (x, y[, z], temperature).
+    sensors: name of a CSV file with measured temperatures (x, y[, z], temperature), and with
+        `time` also the moments t of the measurements.
         With it one number may be unknown: write "?" for the conductivity or for the
         flux of one group, and solve() finds it. See found, margin on the result.
     time: with it the temperature is found from the start until then, not the steady
@@ -158,7 +174,11 @@ class PoissonShape(PointsInside, Problem):
             if initial is None:
                 fail("need_initial")
             if sensors is not None:
-                fail("time_alone")
+                from .seeking import SeekingShape
+
+                self.__class__ = SeekingShape
+                return self._seek(geometry, boundary, conductivity, sensors, source=source, velocity=velocity,
+                                  density=density, heat_capacity=heat_capacity, time=time, initial=initial)
         self.geometry = shape = geometry if isinstance(geometry, Geometry) else Geometry(geometry)
         # Each axis is stretched to its own extent; long shapes get livelier inputs.
         self._extent = np.ptp(shape.nodes, axis=0)

@@ -209,6 +209,7 @@ class _HeatInSolidFlow(_HeatInFlow):
             held = [mesh.refine_faces(faces, numbers) if len(faces) else faces for faces in held]
             fluxes = [(mesh.refine_faces(faces, numbers), np.repeat(q, 4)) for faces, q in fluxes if len(faces)]
             nodes, cells, _ = mesh.refine(nodes, cells)
+        self._finest = len(nodes), answer
         return *every[used].T, answer[used]
 
 
@@ -369,7 +370,7 @@ class SolidFlow(FlowShape):
     def _make_residual(self, *unit, outline_weight, equation_weight, passes_weight, outlet_weight, placing):
         shape, width = self._shape, self._width
         placing.lean(self._shear(), LEAN)
-        cells = Cells(shape, placing.spread(*unit[:3]))
+        self._cells = cells = Cells(shape, placing.spread(*unit[:3]))
         spots = torch.stack(self._to_unit(*_tensor(cells.places.T)))
         area = mesh.face_sizes(shape.nodes, shape.faces)
 
@@ -517,27 +518,7 @@ class SolidFlow(FlowShape):
             if len(cells) * 8 > _REFINED:
                 break
             coarse, rough, joined, rows, old = velocity, pressure, pairs, count, used
-            # Four smaller faces in each, with the velocity between the known places on it.
-            corner = np.eye(3)
-            m = {pair: (corner[pair[0]] + corner[pair[1]]) / 2 for pair in _PAIRS}
-            parts = [np.stack(part) for part in (
-                (corner[0], m[0, 1], m[0, 2]), (corner[1], m[0, 1], m[1, 2]),
-                (corner[2], m[0, 2], m[1, 2]), (m[0, 1], m[0, 2], m[1, 2]),
-            )]
-            six = np.concatenate([corners, between], 1)
-            place = {(0, 1): 3, (0, 2): 4, (1, 2): 5}
-            smaller = [[0, 3, 4], [1, 3, 5], [2, 4, 5], [3, 4, 5]]
-            finer_faces, finer_values = [], []
-            for part, chosen in zip(parts, smaller):
-                shares = np.concatenate([part, np.stack([(part[i] + part[j]) / 2 for i, j in place])])
-                curved = np.concatenate([shares * (2 * shares - 1), np.stack([4 * shares[:, i] * shares[:, j] for i, j in _PAIRS], 1)], 1)
-                finer_faces.append(six[:, chosen])
-                finer_values.append(curved @ values)
-            faces, values = np.concatenate(finer_faces), np.concatenate(finer_values)
-            # Side middles follow the sorted corners.
-            order = np.argsort(faces, axis=1)
-            assert (np.diff(np.take_along_axis(faces, order, 1), axis=1) > 0).all()
-            values = _resorted(values, order)
+            faces, values = _quarters(corners, between, values)
             nodes, cells, _ = mesh.refine(nodes, cells)
         self._pressure_places = np.setdiff1d(used, loose)
         self._sharp_places = nodes[np.intersect1d(used, loose)]
@@ -548,6 +529,30 @@ class SolidFlow(FlowShape):
         if self.reynolds > _UNSTEADY:
             notes.insert(0, text("solid_may_swing", value=f"{self.reynolds:.3g}"))
         return notes
+
+
+def _quarters(corners, between, values):
+    """Four smaller faces in each, with the velocity between the known places on it. corners: sorted; between: side middles."""
+    corner = np.eye(3)
+    m = {pair: (corner[pair[0]] + corner[pair[1]]) / 2 for pair in _PAIRS}
+    parts = [np.stack(part) for part in (
+        (corner[0], m[0, 1], m[0, 2]), (corner[1], m[0, 1], m[1, 2]),
+        (corner[2], m[0, 2], m[1, 2]), (m[0, 1], m[0, 2], m[1, 2]),
+    )]
+    six = np.concatenate([corners, between], 1)
+    place = {(0, 1): 3, (0, 2): 4, (1, 2): 5}
+    smaller = [[0, 3, 4], [1, 3, 5], [2, 4, 5], [3, 4, 5]]
+    finer_faces, finer_values = [], []
+    for part, chosen in zip(parts, smaller):
+        shares = np.concatenate([part, np.stack([(part[i] + part[j]) / 2 for i, j in place])])
+        curved = np.concatenate([shares * (2 * shares - 1), np.stack([4 * shares[:, i] * shares[:, j] for i, j in _PAIRS], 1)], 1)
+        finer_faces.append(six[:, chosen])
+        finer_values.append(curved @ values)
+    faces, values = np.concatenate(finer_faces), np.concatenate(finer_values)
+    # Side middles follow the sorted corners.
+    order = np.argsort(faces, axis=1)
+    assert (np.diff(np.take_along_axis(faces, order, 1), axis=1) > 0).all()
+    return np.take_along_axis(faces, order, 1), _resorted(values, order)
 
 
 def _resorted(values, order):

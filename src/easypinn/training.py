@@ -11,7 +11,6 @@ import math
 import numbers
 from dataclasses import dataclass, replace
 
-import numpy as np
 import torch
 
 from .history import History
@@ -70,11 +69,23 @@ FLOW_QUALITY = {
     "normal": Settings(layers=3, neurons=32, points=2500, adam_steps=0, lbfgs_steps=0, newton_steps=100),
     "high": Settings(layers=4, neurons=36, points=4000, adam_steps=0, lbfgs_steps=0, newton_steps=200),
 }
+# The same while it changes with time: for each stage, and the points are shared by its moments.
+MOVING_FLOW_QUALITY = {
+    "fast": replace(FLOW_QUALITY["fast"], points=3000, newton_steps=40),
+    "normal": replace(FLOW_QUALITY["normal"], points=4000, newton_steps=50),
+    "high": replace(FLOW_QUALITY["high"], points=8000, newton_steps=100),
+}
 # In a solid shape each point costs more and there are more unknowns.
 SOLID_FLOW_QUALITY = {
     "fast": Settings(layers=3, neurons=24, points=1200, adam_steps=0, lbfgs_steps=0, newton_steps=25),
     "normal": Settings(layers=3, neurons=26, points=1500, adam_steps=0, lbfgs_steps=0, newton_steps=60),
     "high": Settings(layers=3, neurons=34, points=2800, adam_steps=0, lbfgs_steps=0, newton_steps=100),
+}
+# The same while it changes with time: for each stage, and the points are shared by its moments.
+MOVING_SOLID_FLOW_QUALITY = {
+    "fast": replace(SOLID_FLOW_QUALITY["fast"], points=1500),
+    "normal": replace(SOLID_FLOW_QUALITY["normal"], points=1500, newton_steps=50),
+    "high": replace(SOLID_FLOW_QUALITY["high"], points=3000, newton_steps=100),
 }
 # For the heat that the flow carries.
 HEAT_QUALITY = {

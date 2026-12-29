@@ -74,12 +74,14 @@ class Result:
 
     def stops(self):
         """What ended the training of each network, in words, if the user asked for more than a number of steps."""
+        from .drawing import network_name
+
         words = []
         for network, history in self.history.items():
             if history.targets:
                 step, _, loss, _ = history.rows[-1]
                 words.append(text(
-                    "stop_reached" if history.reached else "stop_missed", network=text(f"network_{network}"), step=step,
+                    "stop_reached" if history.reached else "stop_missed", network=network_name(network), step=step,
                     targets=target_words(history.targets), loss=f"{loss:.2g}", residual=f"{history.worst_residual:.2g}",
                 ))
         return words
@@ -298,7 +300,22 @@ def _slopes(function, *place):
     return [part.numpy().reshape(place[0].shape) for part in found]
 
 
-class ShapeResult(FieldResult):
+class _Seeks:
+    """For answers that may come with a number found from sensors."""
+
+    def _take_found(self):
+        self.found = self.problem.found
+        self.classical, self.margin = (None, None) if self.found is None else (self.problem.classical, self.problem.margin)
+
+    def _with_found(self, words):
+        if self.found is None:
+            return words
+        found = text("found", name=self.problem.unknown_words(), value=f"{self.found:.4g}", classical=f"{self.classical:.4g}")
+        found += text("few_sensors") if self.margin is None else text("margin", margin=f"{self.margin:.2g}")
+        return f"{found}\n{words}"
+
+
+class ShapeResult(_Seeks, FieldResult):
     """Solution on a flat or solid shape from a CSV file.
 
     With sensors: found is the number that was looked for, classical the same by a
@@ -307,17 +324,10 @@ class ShapeResult(FieldResult):
 
     def __init__(self, problem, function, error):
         super().__init__(problem, function, error)
-        self.found = problem.found
-        self.classical = problem.classical if self.found is not None else None
-        self.margin = problem.margin if self.found is not None else None
+        self._take_found()
 
     def message(self):
-        words = super().message()
-        if self.found is None:
-            return words
-        found = text("found", name=self.problem.unknown_words(), value=f"{self.found:.4g}", classical=f"{self.classical:.4g}")
-        found += text("few_sensors") if self.margin is None else text("margin", margin=f"{self.margin:.2g}")
-        return f"{found}\n{words}"
+        return self._with_found(super().message())
 
     def at(self, x, y, z=None):
         """Value at one point of the shape; z is needed for solid shapes."""
@@ -448,7 +458,7 @@ class HeatingResult(ShapeResult):
         np.savetxt(file, table, delimiter=",", header=",".join([*shape.axes, "t", "u"]), comments="", fmt="%.8g")
 
 
-class FlowResult(FieldResult):
+class FlowResult(_Seeks, FieldResult):
     """Velocity and pressure of a fluid, and its temperature if it was asked for.
 
     `errors` holds the error of each; `error` is the largest of them.
@@ -460,10 +470,11 @@ class FlowResult(FieldResult):
         super().__init__(problem, flow, max(errors.values()))
         self.errors = errors
         self._heat = heat
+        self._take_found()
 
     def message(self):
         parts = ", ".join(f"{text('speed' if name == 'velocity' else name)} {percent(error)}" for name, error in self.errors.items())
-        return f"{super().message()}\n{text('error_parts', parts=parts)}"
+        return self._with_found(f"{super().message()}\n{text('error_parts', parts=parts)}")
 
     def _fields(self, *place):
         place = np.broadcast_arrays(*(np.asarray(part, float) for part in place))
@@ -529,3 +540,101 @@ class FlowResult(FieldResult):
         found = self._fields(*shape.points.T)
         table = np.column_stack([shape.points, *found.values()])
         np.savetxt(file, table, delimiter=",", header=",".join([*shape.axes, *found]), comments="", fmt="%.8g")
+
+
+class MovingFlowResult(FlowResult):
+    """How a flow, and its temperature if it was asked for, changes with time.
+
+    moment(t) gives the answer at one moment, which can do all that the answer of a steady flow can.
+    The largest error among all checked moments is in `errors`.
+    """
+
+    def _moment(self, t):
+        end = self.problem.time
+        return end if t is None else _inside("t", t, end)
+
+    def moment(self, t=None):
+        """The flow at one moment, by default the last one."""
+        t, problem = self._moment(t), self.problem
+
+        def everything(*place):
+            return problem.everything(t, *place)
+
+        heat = None
+        if "temperature" in self.errors:
+            heat = ShapeResult(problem._heated, lambda *place: everything(*place)[-1], self.errors["temperature"])
+        found = FlowResult(problem, lambda *place: everything(*place)[: problem.geometry.dimensions + 1], heat, self.errors)
+        found.history, found._heading = self.history, f"t = {t:.4g}"
+        return found
+
+    def at(self, x, y, z=None, t=None):
+        """Everything known at one point and moment, by default the last one."""
+        return self.moment(t).at(x, y, z)
+
+    def _known(self):
+        return self.moment()._known()
+
+    def over_time(self, x, y, z=None, what=None, moments=101):
+        """Moments and one quantity at a point, two arrays. what: "speed", "pressure", "temperature", "velocity_x" and so on."""
+        what = what or "speed"
+        if what not in self.at(x, y, z):
+            fail("what", value=repr(what), known=", ".join(self.at(x, y, z)))
+        place = [x, y] if z is None else [x, y, z]
+        t = self.problem.time * np.linspace(0, 1, moments)
+        return t, np.array([float(self.moment(now)._fields(*place)[what]) for now in t])
+
+    def time_until(self, value, x, y, z=None, what=None):
+        """When the temperature, or `what`, is first reached at a point, or None if that does not happen until the end."""
+        value = number("value", value)
+        t, u = self.over_time(x, y, z, what or ("temperature" if "temperature" in self.errors else "speed"), 201)
+        u = u - value
+        if u[0] == 0:
+            return 0.0
+        crossed = np.flatnonzero(u[1:] * u[0] <= 0)
+        if not len(crossed):
+            return None
+        k = crossed[0]
+        return float(t[k] + (t[k + 1] - t[k]) * u[k] / (u[k] - u[k + 1]))
+
+    def plot(self, save=None, t=None, **look):
+        """Draw one moment, by default the last. For the rest see plot() of a steady flow."""
+        return self.moment(t).plot(save, **look)
+
+    def plot_over_time(self, places, save=None, what=None, units=False):
+        """A graph over time at one place or several: [(x, y), (x, y)]. what: as for over_time()."""
+        from .drawing import draw_over_time
+
+        places = [places] if np.ndim(places[0]) == 0 else list(places)
+        return draw_over_time(self, places, save, units, what or "speed")
+
+    def limits(self, what):
+        """The lowest and the highest value from the start to the end."""
+        if what not in self._limits:
+            shape = self.problem.geometry
+            places = shape.nodes[np.unique(shape.cells)].T
+            # Fluid that is set going presses hard for a short time: that is left out, else nothing would be seen later.
+            start = self.problem.starts_in / self.problem.time if what == "pressure" else 0
+            found = [self.moment(self.problem.time * part)._field(what, *places) for part in np.linspace(start, 1, 13)]
+            self._limits[what] = float(np.min(found)), float(np.max(found))
+        return self._limits[what]
+
+    def __init__(self, *known):
+        super().__init__(*known)
+        self._limits = {}
+
+    def animate(self, save, frames=40, what="speed", **look):
+        """Write a moving picture to a file such as "flow.gif". what and look: as for plot()."""
+        from .drawing import animate_shape
+
+        low, high = self.limits(what)
+        animate_shape(self, save, frames, {"what": what, "low": low, "high": high} | look)
+
+    def save_csv(self, file, t=None):
+        """Write the coordinates and all answers for every point of the original cloud, at one moment or at eleven."""
+        if t is not None:
+            return self.moment(t).save_csv(file)
+        shape, rows = self.problem.geometry, []
+        for now in np.linspace(0, self.problem.time, 11):
+            found = self.moment(now)._fields(*shape.points.T)
+            rows.append(np.column_stack([shape.points, np.full(len(shape.points), now), *found.values()]))
+        np.savetxt(file, np.concatenate(rows), delimiter=",", header=",".join([*shape.axes, "t", *found]), comments="", fmt="%.8g")

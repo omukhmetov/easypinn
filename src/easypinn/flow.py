@@ -1,5 +1,6 @@
 """FlowShape: steady flow of a fluid through a flat shape from CSV files, with heat."""
 
+import copy
 import math
 from dataclasses import replace
 from functools import partial
@@ -74,6 +75,9 @@ def read_flow_conditions(file):
             chosen[kind] = cell  # a formula such as 0.1*(1-y^2)
     return conditions
 
+
+# What the check of the flow leaves behind.
+_CHECKS = {"_pressure_places", "_sharp_places", "_sharpest", "_used", "_growth", "_reference_doubt", "_reference_temperature"}
 QUICK = 50  # Reynolds or Peclet number from which training does more
 
 
@@ -96,7 +100,7 @@ class _HeatInFlow(PoissonShape):
 
 
 class FlowShape(PointsInside, Problem):
-    """Steady flow of an incompressible fluid (Navier-Stokes) and the heat it carries.
+    """Flow of an incompressible fluid (Navier-Stokes) and the heat it carries, steady or changing with time.
 
     geometry: name of the file with points, or a Geometry. Flat or solid.
     boundary: name of the file with conditions, or a dictionary such as
@@ -113,6 +117,12 @@ class FlowShape(PointsInside, Problem):
         gravity: 9.81 m/s2. outside_temperature: of the fluid behind the openings; by default that of
         the entering fluid. An opening is a group with {"outlet": True}: the fluid may also come in there.
     Without expansion the temperature does not change the flow.
+
+    time: how many seconds to follow the flow, which starts from rest. Without it the flow is steady.
+        Speeds, temperatures and fluxes may then change with time, for example "0: 0; 10: 0.02".
+    sensors: name of a CSV file with measured temperatures (x, y[, z], temperature), and with time the moments t. With it
+        the conductivity or the flux through one group may be unknown: write "?" for it.
+    initial: temperature of the fluid at the start. starts_in: in how many seconds the flow reaches its speed.
     """
 
     _hints = ("hint_slower",)
@@ -127,6 +137,9 @@ class FlowShape(PointsInside, Problem):
     # The others multiply the usual weights of the balance of forces, of the fluid
     # that gets through the outline, and of the condition where the fluid leaves.
     _extra_settings = {"outline_weight": 3.0, "equation_weight": 1.0, "passes_weight": 1.0, "outlet_weight": 1.0}
+    _known_flow = _found_flow = None  # what the training of an equal flow has found, and that of this one, see seeking_flow.py
+    found = None  # the number found from the sensors
+    unknown_words = PoissonShape.unknown_words
     _heat_type = _HeatInFlow
     _name = "FlowShape"  # for a solid shape too
     _rise = 0.5  # the part of the training during which inertia is switched on
@@ -136,13 +149,34 @@ class FlowShape(PointsInside, Problem):
     _face_shares = np.array([1, 4, 1]) / 6  # of start, middle and end in the mean over an edge
 
     def __init__(self, geometry, boundary=None, viscosity=None, density=1, conductivity=None, heat_capacity=1,
-                 expansion=None, gravity=9.81, outside_temperature=None):
+                 expansion=None, gravity=9.81, outside_temperature=None, time=None, initial=None,
+                 starts_in=None, sensors=None):
+        if isinstance(boundary, (str, Path)):
+            boundary = read_flow_conditions(boundary)
+        from .seeking import is_unknown
+
+        if sensors is not None or is_unknown(conductivity) or any(
+                isinstance(given, dict) and is_unknown(given.get("flux")) for given in (boundary or {}).values()):
+            from .seeking_flow import seek
+
+            return seek(self, geometry, boundary or {}, conductivity, sensors, viscosity=viscosity, density=density, heat_capacity=heat_capacity,
+                        expansion=expansion, gravity=gravity, outside_temperature=outside_temperature, time=time, initial=initial, starts_in=starts_in)
         self.geometry = self._shape = shape = geometry if isinstance(geometry, Geometry) else Geometry(geometry)
         if shape.dimensions == 3:
             from .solid_flow import SolidFlow
 
             self.__class__ = SolidFlow
             self._shape = shape = shape.without_slits()
+        if time is not None:
+            from .moving_flow import MovingFlow
+
+            if shape.dimensions == 3:
+                from .moving_solid_flow import MovingSolidFlow as MovingFlow
+            self.time, self.__class__ = number("time", time, positive=True), MovingFlow
+            starts_in = None if starts_in is None else min(number("starts_in", starts_in, positive=True), self.time)
+            self._initial = initial
+        elif initial is not None or starts_in is not None:
+            fail("initial_needs_time" if starts_in is None else "starts_needs_time")
         if viscosity is None:
             fail("no_viscosity")
         self.viscosity = number("viscosity", viscosity, positive=True)
@@ -150,12 +184,13 @@ class FlowShape(PointsInside, Problem):
         self.heat_capacity = number("heat_capacity", heat_capacity, positive=True)
         self._origin, self._extent = shape.nodes.min(0), np.ptp(shape.nodes, axis=0)
         self._waviness = tuple(np.minimum(self._extent / self._extent.min(), 64.0) ** 0.5)
-        if isinstance(boundary, (str, Path)):
-            boundary = read_flow_conditions(boundary)
         motion, heat = self._sort_conditions(boundary or {})
+        if time is not None and (initial is None) == bool(heat):
+            fail("need_initial" if heat else "initial_needs_heat")
         self._hold(motion)
 
-        if expansion is not None:
+        together = expansion is not None or time is not None and heat  # one network for the flow and the temperature
+        if together:
             self._rises(heat, expansion, gravity, outside_temperature, conductivity)
         self._speed = self._usual_speed()
         if not self._speed > 0:
@@ -173,8 +208,10 @@ class FlowShape(PointsInside, Problem):
         self._force = self.density * self._speed**2 + 5 * self.viscosity * self._speed / self._width
         self._pressure = self._force * max(self.geometry.size / self._width / 2, 1.0)
         self._prepare()
+        if time is not None:
+            self._over_time(starts_in)
 
-        if expansion is not None:
+        if together:
             return
         self.conductivity = None
         self._heat = None
@@ -189,16 +226,21 @@ class FlowShape(PointsInside, Problem):
         """Warm fluid is lighter: from now on this is a WarmFlow."""
         from .warm_flow import WarmFlow
 
-        self.expansion = number("expansion", expansion, positive=True)
+        self.expansion = 0.0 if expansion is None else number("expansion", expansion, positive=True)
         self.gravity = number("gravity", gravity, positive=True)
         self.outside_temperature = None if outside_temperature is None else number("outside_temperature", outside_temperature)
         if not heat:
             fail("rises_without_heat")
-        if self.geometry.dimensions == 3:
+        solid = self.geometry.dimensions == 3
+        if solid and expansion is not None:
             fail("rises_flat_only")
         if conductivity is None:
             fail("no_conductivity")
         self.conductivity, self._heat = number("conductivity", conductivity, positive=True), heat
+        if solid:
+            from .moving_solid_flow import MovingWarmSolidFlow as WarmFlow
+        elif self.time_dependent:
+            from .moving_flow import MovingWarmFlow as WarmFlow
         self.__class__ = WarmFlow
 
     def _usual_speed(self):
@@ -240,10 +282,15 @@ class FlowShape(PointsInside, Problem):
             self._heat_problem((0,) * self.geometry.dimensions)._read_settings(quality, shared | (heat or {}))
         if not quiet:
             print(self._announce(settings), flush=True)
-        reference = self._reference()
-        network = train(partial(self._make_residual, **extra), settings, seed, self._waviness, outputs=self._outputs,
-                        begin=self._begin, rise=self._rise)
-        reference = self._same_flow(network, reference)
+        known = self._known_flow
+        if known is None:
+            reference = self._reference()
+            network = train(partial(self._make_residual, **extra), settings, seed, self._waviness, outputs=self._outputs,
+                            begin=self._begin, rise=self._rise)
+            reference = self._same_flow(network, reference)
+            known = self._found_flow = network, reference, {name: value for name, value in vars(self).items() if name in _CHECKS}
+        network, reference, checks = known
+        vars(self).update(checks)
         velocity, pressure, nodes, corners, used = reference
         shift = 0.0
         if self._closed:  # only differences of pressure mean anything here
@@ -339,10 +386,31 @@ class FlowShape(PointsInside, Problem):
         return float(np.sqrt(np.mean((found - exact) ** 2)) / spread)
 
     def _heat_problem(self, velocity):
-        problem = self._heat_type(self._shape, self._heat, conductivity=self.conductivity, velocity=velocity,
+        problem = self._heat_type(self._heat_shape(), self._heat, conductivity=self.conductivity, velocity=velocity,
                                   density=self.density, heat_capacity=self.heat_capacity)
         problem._quick = self._speed * self._width * self.density * self.heat_capacity / self.conductivity > QUICK
         return problem
+
+    def _heat_shape(self):
+        """The shape for the heat: a wall with a given temperature keeps it up to its end.
+
+        The point in the corner between that wall and an outlet can be in the group of the outlet.
+        """
+        shape = self._shape
+        if shape.dimensions == 3:
+            return shape
+        groups = {name: list(members) for name, members in shape.groups.items()}
+        for edge, wall in zip(self._held.tolist(), self._owners_held):
+            if self._heat[wall] is None or isinstance(self._heat[wall], Flux):
+                continue
+            for outlet in self._outlets:
+                shared = set(groups[outlet]) & set(shape.faces[edge].tolist())
+                if isinstance(self._heat[outlet], Flux) and shared and len(groups[outlet]) > 1:
+                    groups[outlet] = [node for node in groups[outlet] if node not in shared]
+                    groups[wall] = groups[wall] + sorted(shared - set(groups[wall]))
+        shape = copy.copy(shape)
+        shape.groups = groups
+        return shape
 
     def _prepare(self):
         """What a solid shape needs besides."""
@@ -406,6 +474,8 @@ class FlowShape(PointsInside, Problem):
 
         is_open = np.array(["outlet" in motion[name] for name in names])[owner]
         self._held, self._open = np.flatnonzero(~is_open), np.flatnonzero(is_open)
+        self._owners_held = [names[index] for index in owner[self._held]]
+        self._outlets = [name for name in names if "outlet" in motion[name]]
         parts = {name: self._velocity_of(name, motion[name]) for name in names}
         at_nodes = {}
         for edge in self._held:
@@ -429,12 +499,20 @@ class FlowShape(PointsInside, Problem):
         self._edge_values = np.stack([start, middle, end])
 
     def _velocity_of(self, name, moves):
-        axes = self.geometry.axes
+        axes = self._variables
         if "speed" in moves:
             speed = field(f"{name}: speed", moves["speed"], axes)
-            return lambda places, normals: -_values(name, speed, places)[:, None] * normals
+            return lambda places, normals: -self._given(name, speed, places)[:, None] * normals
         both = [field(f"{name}: {key}", moves.get(key, 0), axes) for key in ("velocity_x", "velocity_y")]
-        return lambda places, normals: np.stack([_values(name, part, places) for part in both], axis=1)
+        return lambda places, normals: np.stack([self._given(name, part, places) for part in both], axis=1)
+
+    @property
+    def _variables(self):
+        """What a formula for the outline may contain."""
+        return self.geometry.axes
+
+    def _given(self, name, function, places):
+        return _values(name, function, places)
 
     def _to_unit(self, *place):
         return [(part - start) / extent for part, start, extent in zip(place, self._origin, self._extent)]
@@ -542,7 +620,7 @@ class FlowShape(PointsInside, Problem):
             _, s = ask(network, held)
             return outline_weight * (torch.stack([s[1], -s[0]]) - wanted) / math.sqrt(wanted.shape[1])
 
-        balance = Balance(forces, "forces", cells, np.arange(cells.border), width, strength, ((0, 1), (1, 2)))
+        balance = Balance(forces, "forces", cells, np.arange(cells.border + cells.between), width, strength, ((0, 1), (1, 2)))
         chain, passed = self._passed()
 
         def passes(network, share, piece):
