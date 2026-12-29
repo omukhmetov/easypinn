@@ -12,7 +12,7 @@
 <meta property="og:image" content="https://omukhmetov.github.io/easypinn/assets/cover.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="style.css?v=5c939e9c">
+<link rel="stylesheet" href="style.css?v=6d37783d">
 </head>
 <body>
 
@@ -24,7 +24,7 @@
     <h1><span class="spoken">easypinn: </span>Heat and flow in your own shape, with no equations to write</h1>
     <div><p>Describe a part in two CSV files. A neural network learns to obey the physics inside it, and a finite element solution checks the answer.</p>
     <p class="go"><a class="button" href="#install">Try it</a><a class="button quiet" href="https://github.com/omukhmetov/easypinn">See the code</a></p>
-    <p class="version"><b>Version 0.17.0</b> New: <a href="#heating">heat over time in a stream too</a></p></div>
+    <p class="version"><b>Version 0.19.0</b> New: <a href="#heating">3D flows that change with time</a> and <a href="#unknown">sensors in a flow</a></p></div>
   </div>
   <div class="word"><canvas id="word" role="img" aria-label="The word easypinn cut out of a plate. The plate is hot at the letters and cold at its outer edge, and streaks show the heat moving outward."></canvas><div class="tip" id="wordtip" hidden></div></div>
 </header>
@@ -83,9 +83,9 @@
 </div></section>
 
 <section id="heating"><div class="wrap">
-  <div class="head"><h2>Watch it heat up</h2>
-  <p>Give a start temperature and a duration, and easypinn finds the temperature at every moment in between, in a solid or in a stream of known speed. What happens on the outline may change with time too. Choose any place in the picture to see how it warms.</p></div>
-  <div class="pick" role="radiogroup" aria-label="Example"><label><input type="radio" name="heating" value="plate" checked><span>Plate with a hot hole</span></label><label><input type="radio" name="heating" value="heater"><span>Heater switched off after 20 minutes</span></label><label><input type="radio" name="heating" value="channel"><span>Cool stream between hot walls</span></label></div>
+  <div class="head"><h2>Watch it change over time</h2>
+  <p>Give a start temperature and a duration, and easypinn finds the temperature at every moment in between, in a solid or in a fluid. The flow itself, flat or 3D, can be found along with it as it sets out from rest. What happens on the outline may change with time too. Choose any place in the picture to see how it warms.</p></div>
+  <div class="pick" role="radiogroup" aria-label="Example"><label><input type="radio" name="heating" value="plate" checked><span>Plate with a hot hole</span></label><label><input type="radio" name="heating" value="heater"><span>Heater switched off after 20 minutes</span></label><label><input type="radio" name="heating" value="channel"><span>Cool stream between hot walls</span></label><label><input type="radio" name="heating" value="setout"><span>Flow that sets out around a hot pipe</span></label></div>
   <div class="heating">
     <div><canvas id="heatplate" tabindex="0" role="img" aria-label="Temperature of a steel plate with a hot hole"></canvas>
       <div class="hour"><button type="button" class="button" id="heatplay">Play the hour</button><input type="range" id="heattime" min="0" max="100" step="0.25" value="50" aria-label="Moment"></div></div>
@@ -121,11 +121,11 @@ result = problem.solve()</pre></li>
 <section id="accuracy" class="wrap">
   <div class="head">
     <h2>Where it is accurate, and where it is not yet</h2>
-    <p>Every answer is compared with a finite element solution before you see it. Up to 1% easypinn calls it good, up to 5% approximate, and beyond that it warns you. These are the problems it was tried on, each run once in normal mode.</p>
+    <p>Every answer is compared with a finite element solution before you see it. Up to 1% easypinn calls it good, up to 5% approximate, and beyond that it warns you. These are the problems it was tried on, each run once, in normal mode unless the title says otherwise.</p>
   </div>
   <p class="keys"><span class="v">velocity</span><span class="p">pressure</span><span class="t">temperature</span></p>
   <div class="charts" id="charts"></div>
-  <p class="small">Error on a logarithmic scale, as a share of the size of the velocity or of the variation of the pressure and temperature. Re is the Reynolds number, Ra the Rayleigh number. For the ball at Re 113 the pressure of the finite element solution may itself be off by about 3%. Measured with version 0.13; the velocities and pressures in flat flows are from version 0.10, and the way they are computed has not changed since. Rising warm fluid was measured with 0.15. Heating over time was measured with 0.17 and shows the worst of 13 moments: the 3D block is that far off only at the start, because its points lie 8 cm apart, and 1.6% off at the end. One case is off this scale: a slow stream over a hot floor that ends in cool air, 18% in velocity, 102% in pressure and 24% in temperature.</p>
+  <p class="small">Error on a logarithmic scale, as a share of the size of the velocity or of the variation of the pressure and temperature. Re is the Reynolds number, Ra the Rayleigh number. For the ball at Re 113 the pressure of the finite element solution may itself be off by about 3%. Measured with version 0.13; the velocities and pressures in flat flows are from version 0.10, and the way they are computed has not changed since. Rising warm fluid was measured with 0.15. Heating over time was measured with 0.17 and shows the worst of 13 moments: the 3D block is that far off only at the start, because its points lie 8 cm apart, and 1.6% off at the end. Flat flows over time were measured with 0.18 and 3D ones with 0.19, the worst of 12 moments. The 3D ones are furthest off while the fluid sets out: the pressure around the hot ball goes from 10.4% at its worst to 1.1% at the end. Their files have only 7 points along each edge, so the finite element solution is rough there too. Three cases are off this scale: the flat box with a moving lid over time, 13.7% in pressure and 3.5% in velocity, the 3D one, 45% in pressure and 8.2% in velocity, and a slow stream over a hot floor that ends in cool air, 18% in velocity, 102% in pressure and 24% in temperature.</p>
 </section>
 
 <section id="time"><div class="wrap">
@@ -136,7 +136,7 @@ result = problem.solve()</pre></li>
     <div><h3>Flat flow around a hot pipe</h3><div class="bars"><div class="cpu"><span>processor</span><p><i style="--x:0.525"></i><b>2 min 50 s</b></p></div><div class="gpu"><span>graphics card</span><p><i style="--x:0.120"></i><b>39 s</b></p></div></div></div>
     <div><h3>Heat in a 3D solid</h3><div class="bars"><div class="cpu"><span>processor</span><p><i style="--x:0.244"></i><b>1 min 19 s</b></p></div><div class="gpu"><span>graphics card</span><p><i style="--x:0.065"></i><b>21 s</b></p></div></div></div>
   </div>
-  <p class="small">Training and check together, version 0.14, normal mode, one run each: GeForce RTX 3060 against Core i5-11400F, Windows 11. The check always runs on the processor. So does the search for an unknown number from sensors. Linux with a card has not been tried yet. Since version 0.16 steady solids train about twice as fast on the processor.</p>
+  <p class="small">Training and check together, version 0.14, normal mode, one run each: GeForce RTX 3060 against Core i5-11400F, Windows 11. The check always runs on the processor. So does the search for an unknown number in a steady solid or in a stream of known speed. Linux with a card has not been tried yet. Since version 0.16 steady solids train about twice as fast on the processor.</p>
 </div></section>
 
 <section id="unknown" class="deep"><div class="wrap two bleed">
@@ -144,6 +144,8 @@ result = problem.solve()</pre></li>
     <h2>Finding a material from twelve thermometers</h2>
     <p>If finite elements can check the answer, why train a network? For a fully known problem the classical solver is enough. The network becomes useful when something is missing.</p>
     <p>Here the conductivity of the plate is left as a question mark. It is learned together with the temperature, from twelve sensor readings. The readings were simulated for a conductivity of 50 with random errors of about half a degree.</p>
+    <p>Readings taken while a part heats up work too. In a second trial, with errors of about 0.2 degrees, a conductivity of 50 was found as 50.1 and a heat flux of 8,000 as 8,030.</p>
+    <p>The sensors may also sit in a flow that easypinn computes itself. With errors of about 0.3 degrees, the conductivity of a fluid, 0.05, was found as 0.0505 in a flat channel and 0.0487 in a 3D one. A heat flux of 7 was found as 7.01.</p>
     <dl><div><dt>Found by the network</dt><dd id="found"></dd></div><div><dt>True value</dt><dd>50</dd></div><div><dt>Classical search, for comparison</dt><dd id="classical"></dd></div></dl>
     <p class="small">Thermal conductivity in W/(m·K). The scatter of the sensors alone allows about ±<span id="margin"></span>. A heat flux can be found the same way.</p>
   </div>
@@ -157,10 +159,10 @@ result = problem.solve()</pre></li>
     <div><dt>Heat in a solid</dt><dd><math display="block" aria-label="k times the Laplacian of T, plus q, equals zero"><mi>k</mi><msup><mi mathvariant="normal">∇</mi><mn>2</mn></msup><mi>T</mi><mo>+</mo><mi>q</mi><mo>=</mo><mn>0</mn></math></dd><dd>What flows in and what is released inside flows out again.</dd></div>
     <div><dt>A solid that heats up</dt><dd><math display="block" aria-label="rho c, times the change of T over time, equals k times the Laplacian of T, plus q"><mi>ρ</mi><mi>c</mi><mfrac><mrow><mo form="prefix">∂</mo><mi>T</mi></mrow><mrow><mo form="prefix">∂</mo><mi>t</mi></mrow></mfrac><mo>=</mo><mi>k</mi><msup><mi mathvariant="normal">∇</mi><mn>2</mn></msup><mi>T</mi><mo>+</mo><mi>q</mi></math></dd><dd>Heat that does not flow out again warms the part.</dd></div>
     <div><dt>Heat in a fluid</dt><dd><math display="block" aria-label="rho c, times the change of T over time plus u dot gradient of T, equals k times the Laplacian of T"><mi>ρ</mi><mi>c</mi><mrow><mo>(</mo><mfrac><mrow><mo form="prefix">∂</mo><mi>T</mi></mrow><mrow><mo form="prefix">∂</mo><mi>t</mi></mrow></mfrac><mo>+</mo><mi mathvariant="bold-italic" class="v">u</mi><mo>·</mo><mi mathvariant="normal">∇</mi><mi>T</mi><mo>)</mo></mrow><mo>=</mo><mi>k</mi><msup><mi mathvariant="normal">∇</mi><mn>2</mn></msup><mi>T</mi></math></dd><dd>The flow carries heat along while it spreads. In the steady state the change over time is zero.</dd></div>
-    <div><dt>The flow itself</dt><dd><math display="block" aria-label="rho, times u dot gradient, of u, equals minus the gradient of p plus mu times the Laplacian of u"><mi>ρ</mi><mo>(</mo><mi mathvariant="bold-italic" class="v">u</mi><mo>·</mo><mi mathvariant="normal">∇</mi><mo>)</mo><mi mathvariant="bold-italic" class="v">u</mi><mo>=</mo><mo form="prefix" lspace="0" rspace="0">−</mo><mi mathvariant="normal">∇</mi><mi>p</mi><mo>+</mo><mi>μ</mi><msup><mi mathvariant="normal">∇</mi><mn>2</mn></msup><mi mathvariant="bold-italic" class="v">u</mi></math><math display="block" aria-label="the divergence of u equals zero"><mi mathvariant="normal">∇</mi><mo>·</mo><mi mathvariant="bold-italic" class="v">u</mi><mo>=</mo><mn>0</mn></math></dd><dd>Forces are in balance, and fluid does not appear or vanish.</dd></div>
-    <div><dt>Warm fluid that rises</dt><dd><math display="block" aria-label="rho, times u dot gradient, of u, equals minus the gradient of p plus mu times the Laplacian of u"><mi>ρ</mi><mo>(</mo><mi mathvariant="bold-italic" class="v">u</mi><mo>·</mo><mi mathvariant="normal">∇</mi><mo>)</mo><mi mathvariant="bold-italic" class="v">u</mi><mo>=</mo><mo form="prefix" lspace="0" rspace="0">−</mo><mi mathvariant="normal">∇</mi><mi>p</mi><mo>+</mo><mi>μ</mi><msup><mi mathvariant="normal">∇</mi><mn>2</mn></msup><mi mathvariant="bold-italic" class="v">u</mi></math><math display="block" aria-label="minus rho beta, times T minus T zero, times g"><mo form="prefix">−</mo><mi>ρ</mi><mi>β</mi><mo>(</mo><mi>T</mi><mo>−</mo><msub><mi>T</mi><mn>0</mn></msub><mo>)</mo><mi mathvariant="bold-italic" class="v">g</mi></math></dd><dd>The same balance with the lift of warm fluid.</dd></div>
+    <div><dt>The flow itself</dt><dd><math display="block" aria-label="rho, times the change of u over time plus u dot gradient of u, equals minus the gradient of p plus mu times the Laplacian of u"><mi>ρ</mi><mrow><mo>(</mo><mfrac><mrow><mo form="prefix">∂</mo><mi mathvariant="bold-italic" class="v">u</mi></mrow><mrow><mo form="prefix">∂</mo><mi>t</mi></mrow></mfrac><mo>+</mo><mi mathvariant="bold-italic" class="v">u</mi><mo>·</mo><mi mathvariant="normal">∇</mi><mi mathvariant="bold-italic" class="v">u</mi><mo>)</mo></mrow><mo>=</mo><mo form="prefix" lspace="0" rspace="0">−</mo><mi mathvariant="normal">∇</mi><mi>p</mi><mo>+</mo><mi>μ</mi><msup><mi mathvariant="normal">∇</mi><mn>2</mn></msup><mi mathvariant="bold-italic" class="v">u</mi></math><math display="block" aria-label="the divergence of u equals zero"><mi mathvariant="normal">∇</mi><mo>·</mo><mi mathvariant="bold-italic" class="v">u</mi><mo>=</mo><mn>0</mn></math></dd><dd>Forces change the motion, and fluid does not appear or vanish. In a steady flow the change over time is zero.</dd></div>
+    <div><dt>Warm fluid that rises</dt><dd><math display="block" aria-label="rho, times the change of u over time plus u dot gradient of u, equals minus the gradient of p plus mu times the Laplacian of u"><mi>ρ</mi><mrow><mo>(</mo><mfrac><mrow><mo form="prefix">∂</mo><mi mathvariant="bold-italic" class="v">u</mi></mrow><mrow><mo form="prefix">∂</mo><mi>t</mi></mrow></mfrac><mo>+</mo><mi mathvariant="bold-italic" class="v">u</mi><mo>·</mo><mi mathvariant="normal">∇</mi><mi mathvariant="bold-italic" class="v">u</mi><mo>)</mo></mrow><mo>=</mo><mo form="prefix" lspace="0" rspace="0">−</mo><mi mathvariant="normal">∇</mi><mi>p</mi><mo>+</mo><mi>μ</mi><msup><mi mathvariant="normal">∇</mi><mn>2</mn></msup><mi mathvariant="bold-italic" class="v">u</mi></math><math display="block" aria-label="minus rho beta, times T minus T zero, times g"><mo form="prefix">−</mo><mi>ρ</mi><mi>β</mi><mo>(</mo><mi>T</mi><mo>−</mo><msub><mi>T</mi><mn>0</mn></msub><mo>)</mo><mi mathvariant="bold-italic" class="v">g</mi></math></dd><dd>The same balance with the lift of warm fluid.</dd></div>
   </dl>
-  <p class="small">T is temperature, t time, <b>u</b> velocity, p pressure, k thermal conductivity, q heat released per volume, ρ density, c heat capacity, μ viscosity, β thermal expansion, <b>g</b> gravity and T<sub>0</sub> the temperature at which the fluid neither rises nor sinks. Flows are steady, the fluid is incompressible, and k, ρ, c, μ and β are constant: the density changes only in the lift (Boussinesq approximation). When the conductivity is unknown, k is learned together with T from the sensor readings.</p>
+  <p class="small">T is temperature, t time, <b>u</b> velocity, p pressure, k thermal conductivity, q heat released per volume, ρ density, c heat capacity, μ viscosity, β thermal expansion, <b>g</b> gravity and T<sub>0</sub> the temperature at which the fluid neither rises nor sinks. The fluid is incompressible, and k, ρ, c, μ and β are constant: the density changes only in the lift (Boussinesq approximation). When the conductivity is unknown, k is learned together with T from the sensor readings.</p>
   <ul class="sources">
     <li>Heat: T. L. Bergman, A. S. Lavine, F. P. Incropera, D. P. DeWitt, <cite>Fundamentals of Heat and Mass Transfer</cite>, 8th edition, Wiley, chapters 2, 5 and 6.</li>
     <li>Flow: L. D. Landau, E. M. Lifshitz, <cite>Fluid Mechanics</cite>, 2nd edition, 1987, §15 and §50.</li>
@@ -179,7 +181,7 @@ result = problem.solve()</pre></li>
     <div><h3>A judge that is not a network</h3><p>The same shape is solved with finite elements on a refined mesh, written for this library. At sharp edges, where even that solution cannot give the pressure, the places are left out and the report says so.</p></div>
   </div>
   <div class="limits"><h3>What it does not do</h3>
-  <ul><li>A strong heat flux on a small spot of a thin part is still a few percent off.</li><li>It is not instant. Every new problem is trained from zero: the hot ball took <span id="minutes"></span> minutes on four processor cores.</li><li>Over time it computes solids and heat in a stream of known, constant speed. The flow itself, rising warm fluid and the search for an unknown from sensors are steady only: swinging wakes and turbulence are not computed.</li><li>The first moments of a sudden change need close points near the outline.</li><li>Warm fluid rises only in flat shapes so far. Above a Rayleigh number of about a million expect larger errors: that is a box of a few centimetres, not a room.</li><li>Where cool air flows strongly back in through an opening, the velocity was 18% off, and the check said so.</li><li>In 3D, the pressure in a box with a moving lid and in faster flows is still more than 5% off.</li></ul></div>
+  <ul><li>A strong heat flux on a small spot of a thin part is still a few percent off.</li><li>It is not instant. Every new problem is trained from zero: the hot ball took <span id="minutes"></span> minutes on four processor cores.</li><li>3D flows over time are slow. In fast mode, on one core of a busy processor, a flow alone took 15 minutes and a flow with heat 50 to 80.</li><li>Next to a moving lid in 3D the pressure over time stays about 30% off, even in normal mode.</li><li>How a wake starts to swing behind an obstacle has not been checked, and turbulence is not computed.</li><li>The first moments of a sudden change need close points near the outline.</li><li>Sensors can give one unknown number at a time: a conductivity or a heat flux, not the viscosity or the speed.</li><li>Warm fluid rises only in flat shapes so far. Above a Rayleigh number of about a million expect larger errors: that is a box of a few centimetres, not a room.</li><li>Where cool air flows strongly back in through an opening, the velocity was 18% off, and the check said so.</li><li>In steady 3D flows, the pressure in a box with a moving lid and in faster flows is still more than 5% off.</li></ul></div>
 </section>
 </main>
 
@@ -190,7 +192,7 @@ result = problem.solve()</pre></li>
   <div><pre id="commands">git clone https://github.com/omukhmetov/easypinn.git
 cd easypinn
 python3 start.py</pre><button type="button" id="copy">Copy commands</button></div>
-  <p class="end">easypinn 0.17.0. Designed and built by Olzhas Mukhmetov. Open source under the MIT license.</p>
+  <p class="end">easypinn 0.19.0. Designed and built by Olzhas Mukhmetov. Open source under the MIT license.</p>
 </div></footer>
 
 <script src="view.js?v=9b9f65c6"></script>
@@ -198,9 +200,9 @@ python3 start.py</pre><button type="button" id="copy">Copy commands</button></di
 <script src="word.js?v=ff3b2f55"></script>
 <script src="data/box.js?v=534f6e29"></script>
 <script src="warm.js?v=98932660"></script>
-<script src="data/heat.js?v=8c9b9938"></script>
-<script src="heat.js?v=895a00c5"></script>
+<script src="data/heat.js?v=c0d5dca0"></script>
+<script src="heat.js?v=a772ca5e"></script>
 <script src="data/ball.js?v=9570c604"></script>
-<script src="page.js?v=af55dcb0"></script>
+<script src="page.js?v=cf6c1d41"></script>
 </body>
 </html>
